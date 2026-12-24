@@ -49,7 +49,11 @@ defmodule PdfExtractor do
 
   All extraction functions accept these options:
 
-  - `:timeout` - timeout in milliseconds for the GenServer call (default: `#{@default_timeout}`)
+  - `:timeout` - how long to wait for the answer, in milliseconds or `:infinity` (default:
+    `#{@default_timeout}`). It includes the time the request waits behind other requests. When it
+    runs out, the calling process exits, as with `GenServer.call/3`. A request that has not started
+    by then is skipped, unless it comes from another node. A request that has already started is not
+    stopped: the server finishes it before it takes the next one
   - `:name` - name or PID of the server to call (default: `PdfExtractor`)
   - `:password` - the password of an encrypted PDF. Without it, or with a wrong one, extraction
     returns an error (default: `nil`)
@@ -150,11 +154,7 @@ defmodule PdfExtractor do
     %{timeout: timeout, name: name, layout: layout, password: password} =
       validate_opts!(opts, layout: false)
 
-    GenServer.call(
-      name,
-      {:extract_text, [file_path, pages, %{layout: layout, password: password}]},
-      timeout
-    )
+    call(name, :extract_text, [file_path, pages, %{layout: layout, password: password}], timeout)
   end
 
   @doc ~S"""
@@ -228,9 +228,10 @@ defmodule PdfExtractor do
     %{timeout: timeout, name: name, layout: layout, password: password} =
       validate_opts!(opts, layout: false)
 
-    GenServer.call(
+    call(
       name,
-      {:extract_text_from_binary, [binary, pages, %{layout: layout, password: password}]},
+      :extract_text_from_binary,
+      [binary, pages, %{layout: layout, password: password}],
       timeout
     )
   end
@@ -329,11 +330,7 @@ defmodule PdfExtractor do
     %{timeout: timeout, name: name, password: password, font: font} =
       validate_opts!(opts, font: false)
 
-    GenServer.call(
-      name,
-      {:extract_words, [file_path, pages, %{password: password, font: font}]},
-      timeout
-    )
+    call(name, :extract_words, [file_path, pages, %{password: password, font: font}], timeout)
   end
 
   @doc """
@@ -364,9 +361,10 @@ defmodule PdfExtractor do
     %{timeout: timeout, name: name, password: password, font: font} =
       validate_opts!(opts, font: false)
 
-    GenServer.call(
+    call(
       name,
-      {:extract_words_from_binary, [binary, pages, %{password: password, font: font}]},
+      :extract_words_from_binary,
+      [binary, pages, %{password: password, font: font}],
       timeout
     )
   end
@@ -458,7 +456,7 @@ defmodule PdfExtractor do
   def extract_tables(file_path, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_opts!(opts, @table_defaults)
     options = Map.take(opts, [:vertical_strategy, :horizontal_strategy, :password])
-    GenServer.call(name, {:extract_tables, [file_path, pages, options]}, timeout)
+    call(name, :extract_tables, [file_path, pages, options], timeout)
   end
 
   @doc """
@@ -486,7 +484,7 @@ defmodule PdfExtractor do
   def extract_tables_from_binary(binary, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_opts!(opts, @table_defaults)
     options = Map.take(opts, [:vertical_strategy, :horizontal_strategy, :password])
-    GenServer.call(name, {:extract_tables_from_binary, [binary, pages, options]}, timeout)
+    call(name, :extract_tables_from_binary, [binary, pages, options], timeout)
   end
 
   @doc """
@@ -543,7 +541,7 @@ defmodule PdfExtractor do
   """
   def extract_page_info(file_path, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    GenServer.call(name, {:extract_page_info, [file_path, pages, %{password: password}]}, timeout)
+    call(name, :extract_page_info, [file_path, pages, %{password: password}], timeout)
   end
 
   @doc """
@@ -570,11 +568,7 @@ defmodule PdfExtractor do
   def extract_page_info_from_binary(binary, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
 
-    GenServer.call(
-      name,
-      {:extract_page_info_from_binary, [binary, pages, %{password: password}]},
-      timeout
-    )
+    call(name, :extract_page_info_from_binary, [binary, pages, %{password: password}], timeout)
   end
 
   @doc """
@@ -626,7 +620,7 @@ defmodule PdfExtractor do
   def render_pages(file_path, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_render_opts!(opts)
     options = Map.take(opts, [:width, :resolution, :antialias, :password])
-    GenServer.call(name, {:render_pages, [file_path, pages, options]}, timeout)
+    call(name, :render_pages, [file_path, pages, options], timeout)
   end
 
   @doc """
@@ -645,7 +639,7 @@ defmodule PdfExtractor do
   def render_pages_from_binary(binary, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_render_opts!(opts)
     options = Map.take(opts, [:width, :resolution, :antialias, :password])
-    GenServer.call(name, {:render_pages_from_binary, [binary, pages, options]}, timeout)
+    call(name, :render_pages_from_binary, [binary, pages, options], timeout)
   end
 
   @doc """
@@ -659,7 +653,7 @@ defmodule PdfExtractor do
   """
   def extract_metadata(file_path, opts \\ []) do
     %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    GenServer.call(name, {:extract_metadata, [file_path, %{password: password}]}, timeout)
+    call(name, :extract_metadata, [file_path, %{password: password}], timeout)
   end
 
   @doc """
@@ -676,12 +670,16 @@ defmodule PdfExtractor do
   def extract_metadata_from_binary(binary, opts \\ []) do
     %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
 
-    GenServer.call(
-      name,
-      {:extract_metadata_from_binary, [binary, %{password: password}]},
-      timeout
-    )
+    call(name, :extract_metadata_from_binary, [binary, %{password: password}], timeout)
   end
+
+  # The deadline lets the server skip requests whose caller already gave up.
+  defp call(name, function, args, timeout) do
+    GenServer.call(name, {function, args, deadline(timeout)}, timeout)
+  end
+
+  defp deadline(:infinity), do: :infinity
+  defp deadline(timeout), do: System.monotonic_time(:millisecond) + timeout
 
   defp validate_opts!(opts, extra_defaults \\ []) do
     opts =
@@ -773,8 +771,12 @@ defmodule PdfExtractor do
 
   @doc false
   @impl true
-  def handle_call({function, args}, _from, state) when is_atom(function) and is_list(args) do
-    {:reply, {:ok, apply(PdfExtractor.PdfPlumber, function, args)}, state}
+  def handle_call({function, args, deadline}, {caller, _tag}, state) when is_atom(function) and is_list(args) do
+    if expired?(deadline, caller) do
+      {:noreply, state}
+    else
+      {:reply, {:ok, apply(PdfExtractor.PdfPlumber, function, args)}, state}
+    end
   rescue
     exception -> {:reply, {:error, exception}, state}
   catch
@@ -782,5 +784,12 @@ defmodule PdfExtractor do
     :exit, reason ->
       message = "the call to Python exited: " <> Exception.format_exit(reason)
       {:reply, {:error, RuntimeError.exception(message)}, state}
+  end
+
+  defp expired?(:infinity, _caller), do: false
+
+  # Each node has its own monotonic clock, so a deadline from another node means nothing here.
+  defp expired?(deadline, caller) do
+    node(caller) == node() and System.monotonic_time(:millisecond) >= deadline
   end
 end

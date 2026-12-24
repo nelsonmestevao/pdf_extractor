@@ -1049,6 +1049,55 @@ defmodule PdfExtractorTest do
       assert {:ok, %{}} = PdfExtractor.extract_metadata(@test_file_path)
       assert Process.whereis(PdfExtractor) == pid
     end
+
+    test "skips requests whose caller already gave up", %{pid: pid} do
+      other_path = "priv/fixtures/frankenstein-mary-shelley.pdf"
+      trace_python_calls(pid)
+      :sys.suspend(pid)
+
+      assert {:timeout, _} = catch_exit(PdfExtractor.extract_metadata(@test_file_path, timeout: 10))
+
+      :sys.resume(pid)
+      # The next call is answered after the queue is done with the one that timed out.
+      assert {:ok, %{}} = PdfExtractor.extract_metadata(other_path)
+
+      assert_receive {:trace, ^pid, :call, {_, :extract_metadata, [^other_path, _]}}
+      refute_received {:trace, ^pid, :call, {_, :extract_metadata, [@test_file_path, _]}}
+    end
+
+    test "answers requests that wait in the queue without a time limit", %{pid: pid} do
+      :sys.suspend(pid)
+
+      task =
+        Task.async(fn -> PdfExtractor.extract_metadata(@test_file_path, timeout: :infinity) end)
+
+      Process.sleep(50)
+      :sys.resume(pid)
+
+      assert {:ok, %{}} = Task.await(task)
+    end
+
+    test "does not compare the deadline of a caller on another node" do
+      # A pid of the node `a@b`, in the external term format. Each node has its own clock, so this
+      # deadline means nothing here.
+      remote_pid =
+        :erlang.binary_to_term(<<131, 88, 119, 3, "a@b", 1::32, 0::32, 1::32>>)
+
+      past = System.monotonic_time(:millisecond) - 1_000
+      request = {:extract_metadata, [@test_file_path, %{password: nil}], past}
+
+      assert {:reply, {:ok, %{}}, []} =
+               PdfExtractor.handle_call(request, {remote_pid, make_ref()}, [])
+
+      assert {:noreply, []} = PdfExtractor.handle_call(request, {self(), make_ref()}, [])
+    end
+  end
+
+  # Sends a message to the test for each call the server makes to the Python bridge.
+  defp trace_python_calls(server) do
+    :erlang.trace_pattern({PdfExtractor.PdfPlumber, :_, :_}, true, [])
+    :erlang.trace(server, true, [:call])
+    on_exit(fn -> :erlang.trace_pattern({PdfExtractor.PdfPlumber, :_, :_}, false, []) end)
   end
 
   describe "memory" do

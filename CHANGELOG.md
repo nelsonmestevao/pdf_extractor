@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** return an error for images of more than 50 million pixels and for Flate, LZW and RunLength streams that unpack to more than 100 MB, which could use up the memory and kill the whole node. Change the limits with `config :pdf_extractor, max_pixels: ..., max_stream_bytes: ...`
 - Return an error for PDF streams that declare rows of more than a million values, which could also use up the memory
 - Return `{:error, exception}` when the call to Python exits, for example because other Python code in the same VM kept it waiting. Before, the server crashed and every waiting caller exited with it
+- Skip requests that are still in the queue when their `:timeout` runs out. Before, the server did the work for callers that were already gone, which made later calls time out too
 
 ## [0.11.0] - 2026-10-18
 
