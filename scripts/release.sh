@@ -8,6 +8,8 @@
 # in mix.exs and README.md, moves the [Unreleased] changelog entries under the
 # new version, commits, tags, pushes (which triggers the GitHub release workflow)
 # and publishes to Hex.
+#
+# Needs the gh tool, logged in to GitHub, and a login to Hex.
 
 set -euo pipefail
 
@@ -32,6 +34,7 @@ package_dir=""
 
 on_exit() {
   local status=$?
+  trap '' INT TERM # another Ctrl-C must not stop the cleanup
   [[ -z "$package_dir" ]] || rm -rf "$package_dir"
   [[ "$status" -ne 0 ]] || return 0
 
@@ -46,6 +49,8 @@ error: v$new is committed here but the push did not finish. To finish the releas
   git tag -a v$new -m "Version $new"   # only if the tag is missing
   git push --atomic origin $MAIN_BRANCH v$new
   mix hex.publish
+If $MAIN_BRANCH moved on GitHub, undo the release, then pull and run this script again:
+  git tag -d v$new && git reset --keep HEAD~1
 EOF
       ;;
     publish)
@@ -60,6 +65,9 @@ EOF
   esac
 }
 trap on_exit EXIT
+# mix exits with 0 after Ctrl-C, so without these the script would carry on.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 [[ $# -eq 1 ]] || die "usage: $0 <major|minor|patch|X.Y.Z>"
 
@@ -79,12 +87,17 @@ esac
 
 # Preconditions
 
-[[ "$(git branch --show-current)" == "$MAIN_BRANCH" ]] || die "not on $MAIN_BRANCH"
-[[ -z "$(git status --porcelain)" ]] || die "working tree is not clean"
+check_tree() {
+  [[ "$(git branch --show-current)" == "$MAIN_BRANCH" ]] || die "not on $MAIN_BRANCH"
+  [[ -z "$(git status --porcelain)" ]] || die "working tree is not clean"
 
-git fetch --quiet --tags origin "$MAIN_BRANCH"
-[[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/$MAIN_BRANCH")" ]] ||
-  die "$MAIN_BRANCH is not in sync with origin/$MAIN_BRANCH"
+  git fetch --quiet --tags origin "$MAIN_BRANCH"
+  [[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/$MAIN_BRANCH")" ]] ||
+    die "$MAIN_BRANCH is not in sync with origin/$MAIN_BRANCH"
+}
+
+check_tree
+head=$(git rev-parse HEAD)
 
 git rev-parse --quiet --verify "refs/tags/v$new" >/dev/null && die "tag v$new already exists"
 
@@ -104,7 +117,6 @@ hex_user=$(mix hex.user whoami </dev/null 2>&1) && [[ "$hex_user" != *"Failed to
   die "not logged in to Hex, run: mix hex.user auth"
 
 echo "==> Waiting for CI"
-head=$(git rev-parse HEAD)
 ci_run=$(gh run list --workflow ci.yml --branch "$MAIN_BRANCH" --event push --commit "$head" \
   --limit 1 --json databaseId --jq '.[0].databaseId')
 [[ -n "$ci_run" ]] || die "no CI run found for $head"
@@ -116,6 +128,10 @@ mix test --warnings-as-errors
 mix docs --warnings-as-errors
 package_dir=$(mktemp -d)
 mix hex.build --unpack -o "$package_dir"
+
+# The checks take minutes. Make sure they ran on what is about to be released.
+check_tree
+[[ "$(git rev-parse HEAD)" == "$head" ]] || die "HEAD changed during the checks"
 
 # Bump version
 
@@ -149,3 +165,5 @@ mix hex.publish --yes
 stage="done"
 
 echo "==> Released v$new"
+# Hex exits with 0 even when only the docs upload failed.
+echo "If the docs upload failed, run: mix hex.publish docs"
