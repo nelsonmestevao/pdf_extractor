@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An area that cuts through the characters of an ActualText now returns none of its text. Before, it returned all of it when the first character was inside the area
 - Ignore an ActualText that is not a string, such as `null`, instead of returning an error
 - Stop old copies of PDFs given as binaries from piling up in Python between calls, and free the parsed objects of each page once it is read, so files with many pages need less memory
+- Run Credo, Dialyzer, the docs build, the unused dependency check and the Hex package build in CI.
 
 ## [0.11.0] - 2026-10-18
 
