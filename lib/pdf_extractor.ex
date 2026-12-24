@@ -776,8 +776,13 @@ defmodule PdfExtractor do
 
   @doc false
   @impl true
+  # Nodes that run version 0.11.0 send no deadline and the password as it is.
+  def handle_call({function, args}, from, state) when is_atom(function) and is_list(args) do
+    handle_call({function, args, :infinity}, from, state)
+  end
+
   def handle_call({function, args, deadline}, {caller, _tag}, state) when is_atom(function) and is_list(args) do
-    if expired?(deadline, caller) do
+    if gave_up?(caller, deadline) do
       {:noreply, state}
     else
       args = List.update_at(args, -1, &unwrap_password/1)
@@ -792,12 +797,16 @@ defmodule PdfExtractor do
       {:reply, {:error, RuntimeError.exception(message)}, state}
   end
 
-  defp unwrap_password(options), do: Map.update!(options, :password, & &1.())
+  defp unwrap_password(%{password: password} = options) when is_function(password, 0) do
+    %{options | password: password.()}
+  end
 
-  defp expired?(:infinity, _caller), do: false
+  defp unwrap_password(options), do: options
 
   # Each node has its own monotonic clock, so a deadline from another node means nothing here.
-  defp expired?(deadline, caller) do
-    node(caller) == node() and System.monotonic_time(:millisecond) >= deadline
-  end
+  defp gave_up?(caller, _deadline) when node(caller) != node(), do: false
+  defp gave_up?(caller, deadline), do: expired?(deadline) or not Process.alive?(caller)
+
+  defp expired?(:infinity), do: false
+  defp expired?(deadline), do: System.monotonic_time(:millisecond) >= deadline
 end

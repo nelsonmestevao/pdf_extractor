@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Return `{:error, exception}` when the call to Python exits, for example because other Python code in the same VM kept it waiting. Before, the server crashed and every waiting caller exited with it
 - Skip requests that are still in the queue when their `:timeout` runs out. Before, the server did the work for callers that were already gone, which made later calls time out too
 - Keep the PDF password out of exit reasons, crash logs and the messages of option errors
+- Return `{:error, exception}` when the call to Python exits, for example because other Python code in the same VM kept it waiting. Before, the server crashed and every waiting caller exited with it.
+- Skip requests that are still in the queue when their `:timeout` runs out or their caller dies. Before, the server did the work for callers that were already gone, which made later calls time out too.
+- **Breaking:** Nodes that call a server on another node need the same version of this library as that node. A server still answers nodes that run 0.11.0, but a call from this version crashes a server that runs 0.11.0. Upgrade the nodes that run the server first.
+- Keep the PDF password out of exit reasons, crash logs and the messages of option errors.
 
 ## [0.11.0] - 2026-10-18
 

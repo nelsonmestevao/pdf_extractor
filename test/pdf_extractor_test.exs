@@ -1121,6 +1121,34 @@ defmodule PdfExtractorTest do
       refute_received {:trace, ^pid, :call, {_, :extract_metadata, [@test_file_path, _]}}
     end
 
+    test "skips requests whose caller died", %{pid: pid} do
+      other_path = "priv/fixtures/frankenstein-mary-shelley.pdf"
+      trace_python_calls(pid)
+      :sys.suspend(pid)
+
+      {caller, monitor} =
+        spawn_monitor(fn -> PdfExtractor.extract_metadata(@test_file_path, timeout: :infinity) end)
+
+      Process.sleep(50)
+      assert {:message_queue_len, 1} = Process.info(pid, :message_queue_len)
+      Process.exit(caller, :kill)
+      assert_receive {:DOWN, ^monitor, _, _, _}
+
+      :sys.resume(pid)
+      assert {:ok, %{}} = PdfExtractor.extract_metadata(other_path)
+
+      assert_receive {:trace, ^pid, :call, {_, :extract_metadata, [^other_path, _]}}
+      refute_received {:trace, ^pid, :call, {_, :extract_metadata, [@test_file_path, _]}}
+    end
+
+    test "answers requests from nodes that run version 0.11.0", %{pid: pid} do
+      # They send no deadline and the password as it is.
+      request = {:extract_metadata, [@test_file_path, %{password: nil}]}
+
+      assert {:ok, %{}} = GenServer.call(pid, request)
+      assert Process.alive?(pid)
+    end
+
     test "answers requests that wait in the queue without a time limit", %{pid: pid} do
       :sys.suspend(pid)
 
