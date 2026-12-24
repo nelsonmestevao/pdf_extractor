@@ -681,7 +681,12 @@ defmodule PdfExtractor do
   defp deadline(:infinity), do: :infinity
   defp deadline(timeout), do: System.monotonic_time(:millisecond) + timeout
 
+  # The password stays out of what `Keyword.validate!/2` checks, because its error prints all
+  # options. It travels inside a function, so exit reasons and crash logs do not print it.
   defp validate_opts!(opts, extra_defaults \\ []) do
+    {password, opts} = Keyword.pop(opts, :password)
+    validate_opt!({:password, password})
+
     opts =
       Keyword.validate!(
         opts,
@@ -689,13 +694,13 @@ defmodule PdfExtractor do
       )
 
     Enum.each(opts, &validate_opt!/1)
-    Map.new(opts)
+    opts |> Map.new() |> Map.put(:password, fn -> password end)
   end
 
   defp validate_opt!({:password, password}) when is_binary(password) or is_nil(password), do: :ok
 
-  defp validate_opt!({:password, password}) do
-    raise ArgumentError, "expected :password to be a string or nil, got: #{inspect(password)}"
+  defp validate_opt!({:password, _password}) do
+    raise ArgumentError, "expected :password to be a string or nil"
   end
 
   defp validate_opt!({:font, font}) when is_boolean(font), do: :ok
@@ -775,6 +780,7 @@ defmodule PdfExtractor do
     if expired?(deadline, caller) do
       {:noreply, state}
     else
+      args = List.update_at(args, -1, &unwrap_password/1)
       {:reply, {:ok, apply(PdfExtractor.PdfPlumber, function, args)}, state}
     end
   rescue
@@ -785,6 +791,8 @@ defmodule PdfExtractor do
       message = "the call to Python exited: " <> Exception.format_exit(reason)
       {:reply, {:error, RuntimeError.exception(message)}, state}
   end
+
+  defp unwrap_password(options), do: Map.update!(options, :password, & &1.())
 
   defp expired?(:infinity, _caller), do: false
 

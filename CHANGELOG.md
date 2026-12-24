@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Return an error for PDF streams that declare rows of more than a million values, which could also use up the memory
 - Return `{:error, exception}` when the call to Python exits, for example because other Python code in the same VM kept it waiting. Before, the server crashed and every waiting caller exited with it
 - Skip requests that are still in the queue when their `:timeout` runs out. Before, the server did the work for callers that were already gone, which made later calls time out too
+- Keep the PDF password out of exit reasons, crash logs and the messages of option errors
 
 ## [0.11.0] - 2026-10-18
 

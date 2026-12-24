@@ -13,6 +13,8 @@ defmodule PdfExtractorTest do
   @encrypted_file_path "priv/fixtures/fatura-encrypted.pdf"
   # Built by hand: a 612x792 MediaBox with /CropBox [100 100 400 500], so 300x400 points are visible.
   @cropbox_file_path "priv/fixtures/cropbox.pdf"
+  # Not the password of any file. The tests look for it in errors and logs.
+  @fake_password "hunter2"
   @test_file_content %{
     0 =>
       "Text Example Bill FATURA\n# 2025010002\nData: Jun 21, 2025\nProjeto de lei para:\nSaldo devedor: 1 525,59 €\nElixir Company\nItem Quantidade Avaliar Quantia\nTrabalho 1 1 500,00 € 1 500,00 €\nMais trabalho 1 25,59 € 25,59 €\nSubtotal: 1 525,59 €\nImposto (0%): 0,00 €\nTotal: 1 525,59 €",
@@ -1031,6 +1033,60 @@ defmodule PdfExtractorTest do
         PdfExtractor.extract_text(@test_file_path, [], password: :secret)
       end
     end
+
+    test "does not show in the exit reason of a call" do
+      for call <- [
+            &PdfExtractor.extract_text("a.pdf", [], &1),
+            &PdfExtractor.extract_text_from_binary("%PDF", [], &1),
+            &PdfExtractor.extract_words("a.pdf", [], &1),
+            &PdfExtractor.extract_words_from_binary("%PDF", [], &1),
+            &PdfExtractor.extract_tables("a.pdf", [], &1),
+            &PdfExtractor.extract_tables_from_binary("%PDF", [], &1),
+            &PdfExtractor.extract_page_info("a.pdf", [], &1),
+            &PdfExtractor.extract_page_info_from_binary("%PDF", [], &1),
+            &PdfExtractor.render_pages("a.pdf", [], &1),
+            &PdfExtractor.render_pages_from_binary("%PDF", [], &1),
+            &PdfExtractor.extract_metadata("a.pdf", &1),
+            &PdfExtractor.extract_metadata_from_binary("%PDF", &1)
+          ] do
+        reason = catch_exit(call.(name: :not_running, password: @fake_password))
+
+        assert {:noproc, _} = reason
+        refute inspect(reason) =~ @fake_password
+        refute Exception.format_exit(reason) =~ @fake_password
+      end
+    end
+
+    test "does not show in the request, which a crash log of the server prints" do
+      test_pid = self()
+
+      caller =
+        spawn(fn -> PdfExtractor.extract_metadata("a.pdf", name: test_pid, password: @fake_password) end)
+
+      assert_receive {:"$gen_call", {^caller, _}, request}
+      Process.exit(caller, :kill)
+
+      refute inspect(request) =~ @fake_password
+      refute to_string(:io_lib.format("~p", [request])) =~ @fake_password
+    end
+
+    test "does not show in the error about an unknown option" do
+      error =
+        assert_raise ArgumentError, ~r/unknown keys \[:timeot\]/, fn ->
+          PdfExtractor.extract_text(@test_file_path, [], password: @fake_password, timeot: 1)
+        end
+
+      refute error.message =~ @fake_password
+    end
+
+    test "does not show in the error about its type" do
+      error =
+        assert_raise ArgumentError, fn ->
+          PdfExtractor.extract_text(@test_file_path, [], password: String.to_charlist(@fake_password))
+        end
+
+      assert error.message == "expected :password to be a string or nil"
+    end
   end
 
   describe "server" do
@@ -1084,7 +1140,7 @@ defmodule PdfExtractorTest do
         :erlang.binary_to_term(<<131, 88, 119, 3, "a@b", 1::32, 0::32, 1::32>>)
 
       past = System.monotonic_time(:millisecond) - 1_000
-      request = {:extract_metadata, [@test_file_path, %{password: nil}], past}
+      request = {:extract_metadata, [@test_file_path, %{password: fn -> nil end}], past}
 
       assert {:reply, {:ok, %{}}, []} =
                PdfExtractor.handle_call(request, {remote_pid, make_ref()}, [])
