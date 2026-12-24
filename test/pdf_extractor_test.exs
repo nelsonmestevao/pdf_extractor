@@ -1154,6 +1154,21 @@ defmodule PdfExtractorTest do
     end
   end
 
+  test "other Python code can still pass the rotation to pypdfium2 by position" do
+    assert {:ok, _} = PdfExtractor.extract_metadata(@test_file_path)
+
+    {size, _globals} =
+      Pythonx.eval(
+        """
+        import pypdfium2
+        pypdfium2.PdfDocument(path.decode())[0].render(1, 90).to_pil().size
+        """,
+        %{"path" => @test_file_path}
+      )
+
+    assert Pythonx.decode(size) == {792, 612}
+  end
+
   describe "max_stream_bytes limit" do
     test "returns an error for a stream that unpacks to more than the default", %{pid: pid} do
       # 101 MB of spaces, packed twice, make a PDF smaller than 2 KB.
@@ -1189,11 +1204,54 @@ defmodule PdfExtractorTest do
       end
     end
 
+    test "errors do not keep the unpacked data in memory" do
+      put_config(:max_stream_bytes, 100_000)
+      run_length = String.duplicate(<<129, " ">>, 2000)
+
+      for {filter, data} <- [
+            {"/FlateDecode", :zlib.compress(String.duplicate(" ", 200_000))},
+            {"/FlateDecode /RunLengthDecode", :zlib.compress(run_length)}
+          ] do
+        pdf = build_pdf(data, filter: filter)
+        assert {:error, %Pythonx.Error{value: value}} = PdfExtractor.extract_text_from_binary(pdf)
+
+        # The largest binary that the frames of the Python error still hold.
+        {largest, _globals} =
+          Pythonx.eval(
+            """
+            import traceback
+
+            sizes = [0]
+            while error is not None:
+                for frame, _line in traceback.walk_tb(error.__traceback__):
+                    sizes += [len(v) for v in frame.f_locals.values() if isinstance(v, (bytes, bytearray))]
+                error = error.__context__
+            max(sizes)
+            """,
+            %{"error" => value}
+          )
+
+        assert Pythonx.decode(largest) < 1000
+      end
+    end
+
     test "still reads a stream that is cut short" do
       data = :zlib.compress("BT ET")
       pdf = build_pdf(binary_part(data, 0, byte_size(data) - 4), filter: "/FlateDecode")
 
       assert PdfExtractor.extract_text_from_binary(pdf) == {:ok, %{0 => ""}}
+    end
+  end
+
+  # A decoder reserves memory for a whole row, so a tiny file can ask for gigabytes.
+  test "returns an error for a stream that declares very wide rows" do
+    for {filter, params, data} <- [
+          {"/FlateDecode", "/Predictor 12 /Columns 2000000", :zlib.compress(<<0, 0>>)},
+          {"/CCITTFaxDecode", "/K -1 /Columns 2000000", <<0, 0>>}
+        ] do
+      pdf = build_pdf(data, filter: filter, params: params)
+      assert {:error, %Pythonx.Error{} = error} = PdfExtractor.extract_text_from_binary(pdf)
+      assert Exception.message(error) =~ "row of 2000000 values is over the limit of 1000000"
     end
   end
 
@@ -1217,13 +1275,14 @@ defmodule PdfExtractorTest do
   defp build_pdf(content, opts) do
     media_box = Keyword.get(opts, :media_box, "0 0 612 792")
     filter = Keyword.get(opts, :filter, "")
+    params = Keyword.get(opts, :params, "")
 
     """
     %PDF-1.7
     1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
     2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
     3 0 obj <</Type /Page /Parent 2 0 R /MediaBox [#{media_box}] /Contents 4 0 R /Resources <<>>>> endobj
-    4 0 obj <</Filter [#{filter}] /Length #{byte_size(content)}>>
+    4 0 obj <</Filter [#{filter}] /DecodeParms <<#{params}>> /Length #{byte_size(content)}>>
     stream
     """ <> content <> "endstream endobj\ntrailer <</Root 1 0 R>>\n%%EOF\n"
   end

@@ -27,6 +27,7 @@ defmodule PdfExtractor.PdfPlumber do
   # gets the whole node killed. The limits stop the work before that: one on the
   # pixels pdfium draws, one on the bytes a stream unpacks to. pdfminer retries
   # with no limit after a zlib.error, so going over must raise something else.
+  # Other Python code in the same VM that uses these packages gets the limits too.
   @python_prelude """
   import pdfplumber
   import logging
@@ -138,18 +139,47 @@ defmodule PdfExtractor.PdfPlumber do
                   yield data[position + 1:position + 2] * (257 - length)
                   position += 2
 
-      def render(self, scale=1, **kwargs):
+      # The largest scans are far narrower than this.
+      max_row_values = 1_000_000
+
+      def check_row(values):
+          if isinstance(values, int) and values > max_row_values:
+              raise ValueError(f"row of {values} values is over the limit of {max_row_values}")
+
+      def limited_png_predictor(pred, colors, columns, *args):
+          check_row(colors * columns)
+          return png_predictor(pred, colors, columns, *args)
+
+      def limited_ccittfaxdecode(data, params):
+          check_row(params.get("Columns"))
+          return ccittfaxdecode(data, params)
+
+      def decode(self):
+          try:
+              pdfminer_decode(self)
+          except Exception as error:
+              # Callers may keep the error, and its frames hold the unpacked data.
+              traceback.clear_frames(error.__traceback__)
+              raise
+
+      def render(self, scale=1, *args, **kwargs):
           limit = pdftypes.limits["max_pixels"]
           width, height = (math.ceil(size * scale) for size in self.get_size())
           if width * height > limit:
               raise ValueError(f"image of {width} x {height} pixels is over the limit of {limit} (max_pixels)")
-          return pdfium_render(self, scale=scale, **kwargs)
+          return pdfium_render(self, scale, *args, **kwargs)
 
       pdfium_render = pypdfium2.PdfPage.render
       pypdfium2.PdfPage.render = render
       pdftypes.zlib = types.SimpleNamespace(
           decompress=zlib_decompress, decompressobj=zlib.decompressobj, error=zlib.error
       )
+      png_predictor = pdftypes.apply_png_predictor
+      pdftypes.apply_png_predictor = limited_png_predictor
+      ccittfaxdecode = pdftypes.ccittfaxdecode
+      pdftypes.ccittfaxdecode = limited_ccittfaxdecode
+      pdfminer_decode = pdftypes.PDFStream.decode
+      pdftypes.PDFStream.decode = decode
       pdftypes.lzwdecode = lambda data: join_chunks(LZWDecoder(BytesIO(data)).run())
       pdftypes.rldecode = lambda data: join_chunks(run_length_chunks(data))
 

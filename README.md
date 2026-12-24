@@ -134,7 +134,8 @@ File.write!("page-0.png", png)
 ### Memory Limits
 
 Python runs inside the Erlang VM, so a PDF that uses too much memory can take the whole node down.
-Two limits make the functions return `{:error, exception}` instead. Change them in your config:
+Two limits make the functions return `{:error, exception}` for some of these files instead. Change
+them in your config:
 
 ```elixir
 config :pdf_extractor,
@@ -145,9 +146,16 @@ config :pdf_extractor,
 These are the defaults. `render_pages/3` always draws the full page and then cuts out the area, so
 `:max_pixels` counts the full page. A small area with a large `:width` can go over it.
 
-`:max_stream_bytes` counts each stream on its own. It does not cover `render_pages/3`, where a
-different library unpacks the streams. The limits lower the risk of files from strangers, but do not
-remove it: such a file can still take the node down.
+Drawing takes about 16 bytes per pixel at the peak, so the default needs around 750 MB. Use a lower
+`:max_pixels` on a small server.
+
+`:max_stream_bytes` counts the output of each Flate, LZW or RunLength stream on its own. It does not
+cover `render_pages/3`, where a different library unpacks the streams.
+
+These limits stop some hostile files, not all. A PDF of a few hundred bytes can still use up the
+memory or keep the server busy for minutes, in every function. If you accept files from strangers,
+run PdfExtractor on a separate node with its own memory limit, so that a crash there does not take
+your app down.
 
 ### Encrypted Files
 
