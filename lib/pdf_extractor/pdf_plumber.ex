@@ -147,7 +147,8 @@ defmodule PdfExtractor.PdfPlumber do
               raise ValueError(f"row of {values} values is over the limit of {max_row_values}")
 
       def limited_png_predictor(pred, colors, columns, *args):
-          check_row(colors * columns)
+          # The decoder reserves a row of `columns` even when `colors` is 0.
+          check_row(max(columns, colors * columns))
           return png_predictor(pred, colors, columns, *args)
 
       def limited_ccittfaxdecode(data, params):

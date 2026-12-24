@@ -1247,6 +1247,7 @@ defmodule PdfExtractorTest do
   test "returns an error for a stream that declares very wide rows" do
     for {filter, params, data} <- [
           {"/FlateDecode", "/Predictor 12 /Columns 2000000", :zlib.compress(<<0, 0>>)},
+          {"/FlateDecode", "/Predictor 12 /Colors 0 /Columns 2000000", :zlib.compress(<<0, 0>>)},
           {"/CCITTFaxDecode", "/K -1 /Columns 2000000", <<0, 0>>}
         ] do
       pdf = build_pdf(data, filter: filter, params: params)
