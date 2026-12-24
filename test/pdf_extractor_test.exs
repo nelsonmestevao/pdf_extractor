@@ -789,6 +789,92 @@ defmodule PdfExtractorTest do
     end
   end
 
+  describe "memory" do
+    # These tests ask Python what it still holds instead of reading the memory of the
+    # process, which changes with the allocator and the machine.
+
+    test "releases the binary when the call ends" do
+      # Bytes after the end of a PDF are ignored, so they can mark the copy of each call.
+      pdf = File.read!(@test_file_path)
+      area_off_page = %{0 => {5000, 5000, 6000, 6000}}
+
+      calls = [
+        {"text", &PdfExtractor.extract_text_from_binary/1, pdf, :ok},
+        {"words", &PdfExtractor.extract_words_from_binary/1, pdf, :ok},
+        {"tables", &PdfExtractor.extract_tables_from_binary/1, pdf, :ok},
+        {"page info", &PdfExtractor.extract_page_info_from_binary/1, pdf, :ok},
+        {"render", &PdfExtractor.render_pages_from_binary/1, pdf, :ok},
+        {"metadata", &PdfExtractor.extract_metadata_from_binary/1, pdf, :ok},
+        {"bad area", &PdfExtractor.extract_text_from_binary(&1, area_off_page), pdf, :error},
+        {"not a pdf", &PdfExtractor.extract_text_from_binary/1, "not a pdf", :error}
+      ]
+
+      # Without this, Python may collect the old copies by chance and hide a leak.
+      python!("import gc; gc.disable()")
+      on_exit(fn -> python!("import gc; gc.enable()") end)
+
+      for {name, call, content, status} <- calls do
+        marker = "\n%memory test: #{name}"
+        # Keep the result: an error holds the Python frames it passed through.
+        result = call.(content <> marker)
+
+        assert elem(result, 0) == status
+        assert {name, copies_in_python(marker)} == {name, 0}
+        assert elem(result, 0) == status
+      end
+    end
+
+    test "holds the parsed objects of one page at a time" do
+      file = "priv/fixtures/frankenstein-mary-shelley.pdf"
+      # The first call also allocates what Python keeps for good, such as modules.
+      assert {:ok, _} = PdfExtractor.extract_text(file, 5)
+
+      one_page = python_peak(fn -> PdfExtractor.extract_text(file, 5, timeout: 60_000) end)
+      six_pages = python_peak(fn -> PdfExtractor.extract_text(file, Enum.to_list(5..10), timeout: 60_000) end)
+
+      # Six pages took 3.2 times the memory of one page when all were kept.
+      assert six_pages < one_page * 2
+    end
+  end
+
+  defp python!(code, globals \\ %{}) do
+    {result, _globals} = Pythonx.eval(code, globals)
+    result && Pythonx.decode(result)
+  end
+
+  # Counts the variables and open streams in Python that hold a binary with this ending.
+  defp copies_in_python(marker) do
+    python!(
+      """
+      import gc
+      from io import BytesIO
+
+      def holds(obj):
+          if isinstance(obj, BytesIO):
+              return not obj.closed and obj.getvalue().endswith(marker)
+          if type(obj) is dict:
+              return any(type(v) is bytes and v is not marker and v.endswith(marker) for v in list(obj.values()))
+          return False
+
+      sum(1 for obj in gc.get_objects() if holds(obj))
+      """,
+      %{"marker" => marker}
+    )
+  end
+
+  # The most bytes Python had allocated at once while `fun` ran.
+  defp python_peak(fun) do
+    python!("import gc, tracemalloc; gc.collect(); tracemalloc.start()")
+    assert {:ok, _} = fun.()
+
+    python!("""
+    import tracemalloc
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    peak
+    """)
+  end
+
   # Width and height from the IHDR chunk that follows the 8 byte PNG signature.
   defp png_size(<<0x89, "PNG\r\n\x1a\n", _length::32, "IHDR", width::32, height::32, _::binary>>) do
     {width, height}
