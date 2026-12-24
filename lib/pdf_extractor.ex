@@ -777,5 +777,10 @@ defmodule PdfExtractor do
     {:reply, {:ok, apply(PdfExtractor.PdfPlumber, function, args)}, state}
   rescue
     exception -> {:reply, {:error, exception}, state}
+  catch
+    # Pythonx exits when its own process does not answer in time. That must not stop this server.
+    :exit, reason ->
+      message = "the call to Python exited: " <> Exception.format_exit(reason)
+      {:reply, {:error, RuntimeError.exception(message)}, state}
   end
 end

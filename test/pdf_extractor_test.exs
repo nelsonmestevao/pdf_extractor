@@ -1033,6 +1033,24 @@ defmodule PdfExtractorTest do
     end
   end
 
+  describe "server" do
+    test "returns an error and stays up when the call to Python exits", %{pid: pid} do
+      # Pythonx pings its Janitor after each eval and exits when no answer comes in 5 seconds.
+      :sys.suspend(Pythonx.Janitor)
+      on_exit(fn -> :sys.resume(Pythonx.Janitor) end)
+
+      assert {:error, %RuntimeError{message: message}} =
+               PdfExtractor.extract_metadata(@test_file_path, timeout: 30_000)
+
+      assert message =~ "Pythonx.Janitor"
+      assert message =~ "time out"
+
+      :sys.resume(Pythonx.Janitor)
+      assert {:ok, %{}} = PdfExtractor.extract_metadata(@test_file_path)
+      assert Process.whereis(PdfExtractor) == pid
+    end
+  end
+
   describe "memory" do
     # These tests ask Python what it still holds instead of reading the memory of the
     # process, which changes with the allocator and the machine.

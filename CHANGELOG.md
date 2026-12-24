@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** An area that crosses the edge of the page works instead of returning an error, so the box of a table or word that crosses the edge can be used as an area. Images are cut to the page. Text, words and tables include everything inside the area, even what is drawn off the page. An area fully outside the page still returns an error.
 - **Breaking:** return an error for images of more than 50 million pixels and for Flate, LZW and RunLength streams that unpack to more than 100 MB, which could use up the memory and kill the whole node. Change the limits with `config :pdf_extractor, max_pixels: ..., max_stream_bytes: ...`
 - Return an error for PDF streams that declare rows of more than a million values, which could also use up the memory
+- Return `{:error, exception}` when the call to Python exits, for example because other Python code in the same VM kept it waiting. Before, the server crashed and every waiting caller exited with it
 
 ## [0.11.0] - 2026-10-18
 
