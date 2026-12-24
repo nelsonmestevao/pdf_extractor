@@ -45,6 +45,19 @@ defmodule PdfExtractorTest do
     assert catch_exit(PdfExtractor.extract_text(@test_file_path, [], name: :custom_pdf))
   end
 
+  test "two servers with different names run under one supervisor" do
+    stop_supervised!(PdfExtractor)
+
+    children = [PdfExtractor, {PdfExtractor, name: :second_pdf}]
+    {:ok, supervisor} = Supervisor.start_link(children, strategy: :one_for_one)
+
+    ids = for {id, _pid, _type, _modules} <- Supervisor.which_children(supervisor), do: id
+    assert Enum.sort(ids) == [PdfExtractor, :second_pdf]
+
+    assert {:ok, %{0 => _text}} = PdfExtractor.extract_text(@test_file_path, 0)
+    assert {:ok, %{0 => _text}} = PdfExtractor.extract_text(@test_file_path, 0, name: :second_pdf)
+  end
+
   describe "extract_text/3" do
     test "extracts text from all pages when no page numbers specified" do
       assert {:ok, result} = PdfExtractor.extract_text(@test_file_path)

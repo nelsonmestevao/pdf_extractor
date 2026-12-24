@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** Nodes that call a server on another node need the same version of this library as that node. A server still answers nodes that run 0.11.0, but a call from this version crashes a server that runs 0.11.0. Upgrade the nodes that run the server first.
 - Keep the PDF password out of exit reasons, crash logs and errors. Errors about unknown options now name only the keys, not their values.
 - Make `extract_words/3` faster, and `extract_tables/3` for tables with many cells, by bringing the words or tables of a page back from Python as one value. The `_from_binary` versions gain the same, and the results do not change.
+- Use the `:name` of a server as its child id, so servers with different names can run under one supervisor. The id of a server without a name is still `PdfExtractor`.
 
 ## [0.11.0] - 2026-10-18
 

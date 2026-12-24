@@ -21,6 +21,10 @@ defmodule PdfExtractor do
     GenServer.start_link(__MODULE__, [], name: opts[:name])
   end
 
+  def child_spec(opts) do
+    opts |> super() |> Supervisor.child_spec(id: Keyword.get(opts, :name, __MODULE__))
+  end
+
   @doc ~S"""
   Extracts text from PDF pages.
 
