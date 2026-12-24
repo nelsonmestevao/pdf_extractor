@@ -106,9 +106,15 @@ defmodule PdfExtractor do
     GenServer.start_link(__MODULE__, [], name: opts[:name])
   end
 
+  @doc """
+  Returns a specification to start a server under a supervisor.
+
+  The child id is the `:name` of the server, or `PdfExtractor` without one, so servers with different
+  names can run under one supervisor.
+  """
   @spec child_spec([start_option()]) :: Supervisor.child_spec()
   def child_spec(opts) do
-    opts |> super() |> Supervisor.child_spec(id: Keyword.get(opts, :name, __MODULE__))
+    opts |> super() |> Supervisor.child_spec(id: opts[:name] || __MODULE__)
   end
 
   @doc ~S"""

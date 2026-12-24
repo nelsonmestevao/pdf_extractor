@@ -58,6 +58,11 @@ defmodule PdfExtractorTest do
     assert {:ok, %{0 => _text}} = PdfExtractor.extract_text(@test_file_path, 0, name: :second_pdf)
   end
 
+  test "a server without a name keeps the default child id" do
+    assert PdfExtractor.child_spec([]).id == PdfExtractor
+    assert PdfExtractor.child_spec(name: nil).id == PdfExtractor
+  end
+
   test "every public function has a spec" do
     {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(PdfExtractor)
     public = for {{:function, name, arity}, _, _, doc, _} <- docs, doc != :hidden, do: {name, arity}
