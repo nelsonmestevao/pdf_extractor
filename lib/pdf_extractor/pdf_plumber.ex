@@ -33,6 +33,7 @@ defmodule PdfExtractor.PdfPlumber do
   from io import BytesIO
   from pdfminer.utils import decode_text
   from pdfplumber import page as pdfplumber_page
+  from pdfplumber.utils import get_bbox_overlap
 
   logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
@@ -179,13 +180,23 @@ defmodule PdfExtractor.PdfPlumber do
       image.save(buffer, format="PNG")
       return buffer.getvalue()
 
+  def crop_to_area(page, area):
+      # The frame is cut to the page, but the area as given picks the content:
+      # pdfplumber drops what is not fully inside, such as a letter that starts
+      # before the page edge. The strict crop raises for areas outside the page.
+      frame = get_bbox_overlap(area, page.bbox)
+      page.within_bbox(frame or area)
+      cropped = page.within_bbox(area, strict=False)
+      cropped.bbox = frame
+      return cropped
+
   def extract_from_page(page, areas, extract, options):
       if areas is None:
           return extract(page, options)
       elif isinstance(areas, list):
-          return [extract(page.within_bbox(area), options) for area in areas]
+          return [extract(crop_to_area(page, area), options) for area in areas]
       else:
-          return extract(page.within_bbox(areas), options)
+          return extract(crop_to_area(page, areas), options)
 
   def main(content, page_numbers, areas, extract, options):
       results = {}

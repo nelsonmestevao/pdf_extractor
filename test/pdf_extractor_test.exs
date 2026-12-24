@@ -368,6 +368,51 @@ defmodule PdfExtractorTest do
     end
   end
 
+  describe "areas that cross the page edge" do
+    # Hand-built: a 612x792 page. The word "Edge" starts at x = -3 and a table with the
+    # cells "A1" and "B1" starts at x = -10.
+    @off_page_edge_path "priv/fixtures/off-page-edge.pdf"
+
+    test "the box of a word gives the whole word" do
+      assert {:ok, %{0 => [word | _]}} = PdfExtractor.extract_words(@off_page_edge_path)
+      assert %{text: "Edge", left: -3.0} = word
+      areas = %{0 => {word.left, word.top, word.right, word.bottom}}
+
+      assert PdfExtractor.extract_text(@off_page_edge_path, areas) == {:ok, %{0 => "Edge"}}
+      assert PdfExtractor.extract_words(@off_page_edge_path, areas) == {:ok, %{0 => [word]}}
+    end
+
+    test "the box of a table gives its text and the same table" do
+      assert {:ok, %{0 => [table]}} = PdfExtractor.extract_tables(@off_page_edge_path)
+      assert %{rows: [["A1", "B1"]], left: -10.0} = table
+      areas = %{0 => {table.left, table.top, table.right, table.bottom}}
+
+      assert PdfExtractor.extract_text(@off_page_edge_path, areas) == {:ok, %{0 => "A1 B1"}}
+      assert PdfExtractor.extract_tables(@off_page_edge_path, areas) == {:ok, %{0 => [table]}}
+    end
+
+    test "render_pages/3 renders only the part on the page" do
+      assert {:ok, %{0 => png}} =
+               PdfExtractor.render_pages(@off_page_edge_path, %{0 => {-10, 152, 190, 192}})
+
+      assert <<_::binary-size(16), 190::32, 40::32, _::binary>> = png
+    end
+
+    test "one area larger than its page does not fail the other pages" do
+      area = {0, 0, 612, 100}
+
+      assert {:ok, %{0 => _, 1 => [_]}} =
+               PdfExtractor.extract_text(@test_file_path, %{0 => area, 1 => [area]})
+    end
+
+    test "an area fully outside the page returns an error" do
+      for area <- [{700, 0, 800, 10}, {612, 0, 700, 10}, {-20, -20, -10, -10}] do
+        assert {:error, %Pythonx.Error{}} =
+                 PdfExtractor.extract_text(@off_page_edge_path, %{0 => area})
+      end
+    end
+  end
+
   describe "ActualText" do
     # The font of this file maps "#" to no text, as the glyphs of some
     # generated statements do; their text is only in the ActualText around them.
