@@ -126,12 +126,12 @@ defmodule PdfExtractor.PdfPlumber do
       [project]
       name = "pdf_extractor"
       version = "#{to_string(version())}"
-      requires-python = "==3.14.*"
+      requires-python = "==3.15.*"
       dependencies = [
-        "pdfplumber==0.11.10"
+        "pdfplumber==0.11.11"
       ]
       """,
-      uv_version: "0.12.24"
+      uv_version: "0.14.0"
     )
   end
 

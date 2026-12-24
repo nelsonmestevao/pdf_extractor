@@ -13,32 +13,30 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-24.04]
         include:
-          - pair: { elixir: "1.15.8", otp: "25.3" }
-          - pair: { elixir: "1.18.4", otp: "28.0" }
-          - pair: { elixir: "1.19.5", otp: "28.4.1" }
-            format: true
+          - { elixir: "1.15.8", otp: "25.3.2.21" }
+          - { elixir: "1.18.6", otp: "27.3.4.21" }
+          - { elixir: "1.19.7", otp: "28.5.0.11" }
+          - { elixir: "1.20.5", otp: "29.2.1", format: true }
 
-    name: OTP / Elixir (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Elixir ${{ matrix.elixir }} (OTP ${{ matrix.otp }})
+    runs-on: ubuntu-24.04
     env:
       MIX_ENV: test
 
     steps:
       - name: ☁️ Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: 💧 Setup Elixir ${{ matrix.elixir }} (OTP ${{matrix.otp}})
-        uses: marmelasoft/elixir-setup@v2
+      - name: 💧 Set up Elixir
+        uses: marmelasoft/elixir-setup@v1
         with:
-          elixir-version: ${{ matrix.pair.elixir }}
-          otp-version: ${{ matrix.pair.otp }}
-          cache-plts: true
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
 
       - name: 🔬 Run the tests
         run: mix test --warnings-as-errors --cover
 
-      - name: 🧹 Check code formating
+      - name: 🧹 Check code formatting
         run: mix format --check-formatted
         if: ${{ matrix.format }}

@@ -31,15 +31,15 @@ defmodule PdfExtractor.MixProject do
 
   defp deps do
     [
-      {:pythonx, "~> 0.4.9"},
+      {:pythonx, "~> 0.4.12"},
 
       # tools
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
-      {:doctest_formatter, "~> 0.4.0", only: [:dev, :test], runtime: false},
-      {:ex_doc, "~> 0.38", only: :dev, runtime: false},
-      {:igniter, "~> 0.8", only: :dev, runtime: false},
-      {:styler, "~> 1.0", only: [:dev, :test], runtime: false}
+      {:doctest_formatter, "~> 0.4.1", only: [:dev, :test], runtime: false},
+      {:ex_doc, "~> 0.40", only: :dev, runtime: false},
+      {:igniter, "~> 0.9", only: :dev, runtime: false},
+      {:styler, "~> 1.12", only: [:dev, :test], runtime: false}
     ]
   end
 
@@ -84,7 +84,7 @@ defmodule PdfExtractor.MixProject do
       flags: [:no_opaque],
       list_unused_filters: true,
       plt_add_deps: :apps_tree,
-      plt_add_apps: [:ex_unit, :iex, :mix, :credo_naming],
+      plt_add_apps: [:ex_unit, :iex, :mix],
       plt_file: {:no_warn, "priv/plts/elixir-#{System.version()}-erlang-otp-#{System.otp_release()}.plt"}
     ]
   end
