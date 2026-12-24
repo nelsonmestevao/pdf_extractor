@@ -11,6 +11,8 @@ defmodule PdfExtractorTest do
 
   @test_file_path "priv/fixtures/fatura.pdf"
   @encrypted_file_path "priv/fixtures/fatura-encrypted.pdf"
+  # Built by hand: a 612x792 MediaBox with /CropBox [100 100 400 500], so 300x400 points are visible.
+  @cropbox_file_path "priv/fixtures/cropbox.pdf"
   @test_file_content %{
     0 =>
       "Text Example Bill FATURA\n# 2025010002\nData: Jun 21, 2025\nProjeto de lei para:\nSaldo devedor: 1 525,59 €\nElixir Company\nItem Quantidade Avaliar Quantia\nTrabalho 1 1 500,00 € 1 500,00 €\nMais trabalho 1 25,59 € 25,59 €\nSubtotal: 1 525,59 €\nImposto (0%): 0,00 €\nTotal: 1 525,59 €",
@@ -670,6 +672,45 @@ defmodule PdfExtractorTest do
       assert png_size(png) == {200, 259}
     end
 
+    test "renders whole pages exactly at the requested width" do
+      assert wrong_widths(&PdfExtractor.render_pages(@test_file_path, 0, width: &1)) == []
+      assert wrong_widths(&PdfExtractor.render_pages(@cropbox_file_path, 0, width: &1)) == []
+    end
+
+    test "renders areas exactly at the requested width" do
+      for area <- [{0, 100, 612, 150}, {0, 100, 306, 150}] do
+        assert wrong_widths(&PdfExtractor.render_pages(@test_file_path, %{0 => area}, width: &1)) == []
+      end
+
+      area = {100, 300, 250, 350}
+      assert wrong_widths(&PdfExtractor.render_pages(@cropbox_file_path, %{0 => area}, width: &1)) == []
+    end
+
+    test "keeps the proportions of the visible page and of areas" do
+      assert {:ok, %{0 => png}} = PdfExtractor.render_pages(@cropbox_file_path, 0, width: 150)
+      assert png_size(png) == {150, 200}
+
+      assert {:ok, %{0 => png}} =
+               PdfExtractor.render_pages(@test_file_path, %{0 => {0, 0, 300, 300}}, width: 200)
+
+      assert png_size(png) == {200, 200}
+    end
+
+    test "honours the width when the CropBox is larger than the MediaBox" do
+      # Same length as the original box, so the offsets in the file stay valid.
+      pdf =
+        @cropbox_file_path
+        |> File.read!()
+        |> String.replace("/CropBox [100 100 400 500]", "/CropBox [-90 -90 999 999]")
+
+      assert {:ok, %{0 => png}} = PdfExtractor.render_pages_from_binary(pdf, 0, width: 306)
+      assert png_size(png) == {306, 396}
+
+      areas = %{0 => {0, 0, 306, 306}}
+      assert {:ok, %{0 => png}} = PdfExtractor.render_pages_from_binary(pdf, areas, width: 100)
+      assert png_size(png) == {100, 100}
+    end
+
     test "renders only the requested areas" do
       areas = %{0 => {0, 180, 595, 260}, 1 => [{0, 0, 300, 400}, {0, 270, 595, 840}]}
 
@@ -876,6 +917,16 @@ defmodule PdfExtractorTest do
   end
 
   # Width and height from the IHDR chunk that follows the 8 byte PNG signature.
+  # Rounding errors show up only at some widths. Without care, 21, 63 and 84 come out one pixel too
+  # wide on the fixtures, and 28, 49 and 56 one pixel too narrow.
+  defp wrong_widths(render) do
+    for width <- 21..119//7,
+        {:ok, %{0 => png}} = render.(width),
+        {actual, _height} = png_size(png),
+        actual != width,
+        do: {width, actual}
+  end
+
   defp png_size(<<0x89, "PNG\r\n\x1a\n", _length::32, "IHDR", width::32, height::32, _::binary>>) do
     {width, height}
   end

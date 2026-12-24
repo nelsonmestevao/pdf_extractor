@@ -131,12 +131,28 @@ defmodule PdfExtractor.PdfPlumber do
   def extract_page_info(page, options):
       return (float(page.width), float(page.height), page.rotation)
 
+  def fit_width(page, width):
+      # Only the part of the CropBox inside the MediaBox is rendered, but
+      # pdfplumber scales whole pages by the MediaBox.
+      crop, media = page.cropbox, page.mediabox
+      visible = (max(crop[0], media[0]), max(crop[1], media[1]), min(crop[2], media[2]), min(crop[3], media[3]))
+      if page.is_original:
+          page = page.within_bbox(visible, strict=False)
+      page.cropbox = visible
+      # The rendered page is rounded up to whole pixels and areas are cut from
+      # it rounding down. A scale just below the exact one, and areas just
+      # larger than asked, keep float errors from adding or losing a pixel.
+      resolution = 72 * width / page.width * (1 - 1e-6)
+      if page.bbox != visible:
+          x0, top, x1, bottom = page.bbox
+          page.bbox = (x0, top, x1 + (x1 - x0) * 2e-6, bottom + (bottom - top) * 2e-6)
+      return page, resolution
+
   def render_page(page, options):
-      image = page.to_image(
-          resolution=options["resolution"],
-          width=options["width"],
-          antialias=options["antialias"],
-      )
+      resolution = options["resolution"]
+      if options["width"] is not None:
+          page, resolution = fit_width(page, options["width"])
+      image = page.to_image(resolution=resolution, antialias=options["antialias"])
       buffer = BytesIO()
       image.save(buffer, format="PNG")
       return buffer.getvalue()
