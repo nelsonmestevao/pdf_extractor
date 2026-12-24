@@ -100,6 +100,34 @@ defmodule PdfExtractor do
 
   # Client
 
+  @doc """
+  Starts a PDF server linked to the caller and returns `{:ok, pid}`.
+
+  Add `PdfExtractor` to your supervision tree or call this function in IEx.
+  The server registers as `PdfExtractor` by default. To use a different name,
+  pass `:name` here and when you call the server.
+
+  To run a second server under the same supervisor, give it both a unique
+  name and a unique child ID. Add this child alongside `PdfExtractor`.
+
+      Supervisor.child_spec({PdfExtractor, name: :invoices}, id: :invoices)
+
+  Returns `{:error, {:already_started, pid}}` if the name is in use.
+  Unknown options raise `ArgumentError`.
+
+  If Python setup fails, for example because the server cannot create its
+  cache directory, the server exits. A caller that traps exits, such as a
+  supervisor, receives `{:error, reason}`. Otherwise, the caller exits too.
+
+  ## Examples
+
+      iex> {:ok, pid} = PdfExtractor.start_link(name: :invoices)
+      ...> Process.whereis(:invoices) == pid
+      true
+      iex> GenServer.stop(pid)
+      :ok
+
+  """
   @spec start_link([start_option()]) :: GenServer.on_start()
   def start_link(opts \\ []) do
     opts = Keyword.validate!(opts, name: __MODULE__)
@@ -118,47 +146,62 @@ defmodule PdfExtractor do
   end
 
   @doc ~S"""
-  Extracts text from PDF pages.
+  Reads text from a PDF file and returns `{:ok, by_page}`.
 
-  It supports extracting from single pages, multiple pages, and specific areas within pages.
+  Each page number maps to a string. A page or area with no text gives `""`
+  with the default options. A list of areas gives a list of strings.
 
-  ## Page Numbers
+      iex> areas = %{0 => [{0, 0, 68, 40}, {68, 0, 130, 40}]}
+      ...> PdfExtractor.extract_text("priv/fixtures/fatura.pdf", areas)
+      {:ok, %{0 => ["Text", "Example Bill"]}}
 
-  - **Integer**: Extract from single page (e.g., `0` for first page)
-  - **List**: Extract from multiple pages (e.g., `[0, 1, 2]`)
-  - **Empty list** `[]`: Extract from all pages (default)
+  ## Pages and areas
 
-  ## Areas Format
+  Page numbers start at `0`. Pass an integer for one page or a list such as
+  `[0, 1]` for several. Omit `pages` or pass `[]` for all pages. The result
+  skips out-of-range numbers and keeps the original page numbers. If none
+  are in range, the result is `{:ok, %{}}`.
 
-  Areas are specified as a map where keys are page numbers and values are bounding boxes:
+  To select areas, pass a map keyed by page number. You can mix these
+  values in the same map.
 
-  - **Single area**: `%{0 => {x0, y0, x1, y1}}`
-  - **Multiple areas**: `%{0 => [{x0, y0, x1, y1}, {x2, y2, x3, y3}]}`
-  - **Mixed**: `%{0 => {x0, y0, x1, y1}, 1 => [{x2, y2, x3, y3}, {x4, y4, x5, y5}]}`
-  - **Empty map** `%{}`: Extract nothing, the result is `{:ok, %{}}`
+  - `nil` selects the whole page.
+  - A box such as `{0, 0, 300, 200}` selects one area.
+  - A list of boxes gives one result per box, in order, even for a single
+    box. An empty list gives `[]` for that page.
 
-  An area can cross the edge of the page. Images are cut to the page. Text, words and tables include
-  everything inside the area, even what is drawn off the page. An area fully outside the page returns
-  an error.
+  A box is `{left, top, right, bottom}` in PDF points. Measure right and
+  down from the top left of the page. Use `extract_page_info/3` to check the
+  page bounds. The box must fit on the page and have positive width and height.
+  Text extraction keeps only characters that fit fully inside the box.
 
-  ## Options
+  An empty map selects all pages. The page info functions take page
+  numbers only. The metadata functions read the whole document.
 
-  All extraction functions accept these options:
+  ## Shared options
 
-  - `:timeout` - how long to wait for the answer, in milliseconds or `:infinity` (default:
-    `#{@default_timeout}`). It includes the time the request waits behind other requests. When it
-    runs out, the calling process exits, as with `GenServer.call/3`. A request that has not started
-    by then is skipped, unless it comes from another node. A request that has already started is not
-    stopped: the server finishes it before it takes the next one
-  - `:name` - name or PID of the server to call (default: `PdfExtractor`)
-  - `:password` - the password of an encrypted PDF. Without it, or with a wrong one, extraction
-    returns an error (default: `nil`)
+  All extraction and rendering functions accept these options. For functions
+  with a `pages` argument, pass `[]` before the options to select all pages.
 
-  `extract_text/3` and `extract_text_from_binary/3` also accept:
+  - `:name` selects the server by name or PID. It defaults to `PdfExtractor`.
+  - `:timeout` sets how long to wait for a reply in milliseconds. It defaults
+    to `5_000`. Use `:infinity` to wait without a limit.
+  - `:password` takes the password as a string. It defaults to `nil`.
 
-  - `:layout` - when `true`, keeps the position of the text on the page by padding it with spaces
-    and blank lines, so columns stay aligned. Useful for statements and tables that the default
-    extraction flattens into single lines (default: `false`)
+  Both text functions also accept `:layout`. Set it to `true` to add spaces
+  and blank lines that help keep columns aligned. It defaults to `false`.
+
+  ## Shared errors
+
+  The server returns `{:error, exception}` if it cannot read the PDF or
+  process the selection. A missing file, a wrong or missing password on a
+  protected file, or a box outside the page gives `{:error, %Pythonx.Error{}}`.
+  An argument such as `"0"` for `pages` gives `{:error, %FunctionClauseError{}}`.
+
+  Unknown or duplicate option keys and invalid password types raise
+  `ArgumentError` before the call. The text functions also raise
+  `ArgumentError` if `:layout` is not a boolean. If the server is down
+  or the call times out, the caller exits.
 
   ## Examples
 
@@ -255,11 +298,13 @@ defmodule PdfExtractor do
   end
 
   @doc ~S"""
-  Extracts text from PDF binary data. See `extract_text/2` for details on how to specify pages, areas, and options.
+  Reads text from PDF bytes in memory and returns `{:ok, by_page}`.
 
-  This function allows you to extract text from PDF data that's already in memory,
-  such as data downloaded from a URL or received via an API. This avoids the need
-  to write the PDF to the filesystem.
+  Each page number maps to a string or, for a list of areas, a list of
+  strings. Returns `{:error, exception}` if the server cannot read the
+  binary or process the selection.
+
+  See `extract_text/3` for pages, areas, `:layout`, shared options and errors.
 
   ## Examples
 
@@ -335,21 +380,23 @@ defmodule PdfExtractor do
   end
 
   @doc """
-  Extracts words from PDF pages together with their position on the page.
+  Reads words and their positions from a PDF file and returns `{:ok, by_page}`.
 
-  Each word is a map with its `:text` and the edges of its bounding box, `:left`, `:right`, `:top` and
-  `:bottom`, in PDF points measured from the top left corner of the page. Words come in the order
-  `pdfplumber` reads them, which is the same order `extract_text/3` uses to build its text.
+  Each page number maps to a list of words in the order `pdfplumber` reads
+  them. A list of areas gives one word list per area. An area with no words
+  gives `[]`.
 
-  See `extract_text/3` for details on how to specify pages, areas, and options.
+  Each word is a map with its `:text` and the edges of its box in PDF points
+  (`:left`, `:top`, `:right` and `:bottom`). Positions stay relative to the
+  page even when you select an area.
 
-  ## Options
+  Set `:font` to `true` to include `:font_name` and `:font_size` (in points).
+  This splits words where the font name or size changes and strips tags
+  such as `ABCDEF+` from font names. The default is `false`.
 
-  Besides `:timeout`, `:name` and `:password`, this function accepts:
-
-  - `:font` - when `true`, adds the `:font_name` and `:font_size` of each word. The subset tag that
-    PDFs prepend to the names of embedded fonts, such as `ABCDEF+`, is removed. A word written in
-    more than one font is split where the font changes (default: `false`)
+  Returns `{:error, exception}` if the server cannot read the file or
+  process the selection. A non-boolean `:font` raises `ArgumentError`.
+  See `extract_text/3` for pages, areas, shared options and errors.
 
   ## Examples
 
@@ -433,8 +480,14 @@ defmodule PdfExtractor do
   end
 
   @doc """
-  Extracts words from PDF binary data. See `extract_words/3` for the shape of each word and `extract_text/3`
-  for details on how to specify pages, areas, and options.
+  Reads words and their positions from PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with a list of word maps per page or one list
+  per area. Returns `{:error, exception}` if the server cannot read the
+  binary or process the selection.
+
+  See `extract_words/3` for the word fields and the `:font` option, and
+  `extract_text/3` for pages, areas, shared options and errors.
 
   ## Examples
 
@@ -470,29 +523,30 @@ defmodule PdfExtractor do
   end
 
   @doc """
-  Extracts tables from PDF pages together with their position on the page.
+  Finds tables in a PDF file and returns `{:ok, by_page}`.
 
-  Each page maps to the list of tables found on it. A table is a map with its `:rows`, each one a
-  list of cells read left to right, and the edges of its bounding box, `:left`, `:right`, `:top` and
-  `:bottom`, in PDF points measured from the top left corner of the page. A cell is `nil` when the
-  table has a cell there but no text could be assigned to it. The bounding box can be used as an area
-  with the other functions, for example to read the text right below a table.
+  Each page number maps to a list of tables. A list of areas gives one
+  table list per area. If no tables match, the list is empty.
 
-  See `extract_text/3` for details on how to specify pages, areas, and options.
+  Each table is a map with `:rows` and the edges of its box in PDF points
+  (`:left`, `:top`, `:right` and `:bottom`). Each row lists cells from left
+  to right. A cell holds a string. An empty cell gives `""`. A position
+  where `pdfplumber` found no cell gives `nil`.
 
-  ## Options
+  Returns `{:error, exception}` if the server cannot read the file or
+  process the selection. See `extract_text/3` for pages, areas, shared
+  options and errors.
 
-  Besides `:timeout`, `:name` and `:password`, this function accepts how the edges of the tables
-  are found:
+  ## Table borders
 
-  - `:vertical_strategy` - how to find the columns (default: `:lines`)
-  - `:horizontal_strategy` - how to find the rows (default: `:lines`)
+  Use `:vertical_strategy` to find columns and `:horizontal_strategy` to
+  find rows. Both default to `:lines`. Each accepts one of three values.
 
-  Each strategy is one of:
+  - `:lines` uses drawn lines and the sides of rectangles.
+  - `:lines_strict` uses drawn lines and ignores the sides of rectangles.
+  - `:text` uses word alignment to find borders.
 
-  - `:lines` - use the lines drawn on the page, including the sides of rectangles, as cell borders
-  - `:lines_strict` - like `:lines` but ignore the sides of rectangles
-  - `:text` - infer the borders from the alignment of the words, for tables drawn without lines
+  Any other strategy raises `ArgumentError`.
 
   ## Examples
 
@@ -561,8 +615,14 @@ defmodule PdfExtractor do
   end
 
   @doc """
-  Extracts tables from PDF binary data. See `extract_tables/3` for the shape of each table and its
-  options, and `extract_text/3` for details on how to specify pages and areas.
+  Finds tables in PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with a list of table maps per page or one list
+  per area. Returns `{:error, exception}` if the server cannot read the
+  binary or process the selection.
+
+  See `extract_tables/3` for rows, cell values and border strategies, and
+  `extract_text/3` for pages, areas, shared options and errors.
 
   ## Examples
 
@@ -590,20 +650,21 @@ defmodule PdfExtractor do
   end
 
   @doc """
-  Extracts the size, edges and rotation of PDF pages.
+  Reads page sizes, edges and rotations from a PDF file and returns `{:ok, by_page}`.
 
-  Each page maps to its `:width` and `:height` in PDF points, its `:rotation` in degrees, one of
-  `0`, `90`, `180` or `270`, and the `:left`, `:top`, `:right` and `:bottom` edges of the page.
+  The map for each page gives its `:width` and `:height` in PDF points,
+  its `:rotation` in degrees, and its `:left`, `:top`, `:right` and
+  `:bottom` edges. To count the pages, omit `pages` and call
+  `map_size/1` on the returned map.
 
-  The edges are the frame used by the areas and positions of the other functions, so read them before
-  choosing a bounding box. The top left corner is `0, 0` on most pages, but not on all: a page can
-  start at other coordinates, even negative ones. The area of a whole page is
-  `{left, top, right, bottom}`.
+  The edges are the frame that areas and positions use, so read them before
+  you choose an area for extraction or rendering. The top left corner is
+  `0, 0` on most pages, but a page can start at other coordinates, even
+  negative ones. The box of a whole page is `{left, top, right, bottom}`.
 
-  When all pages are requested, the size of the map is the number of pages of the document.
-
-  Pages are an integer or a list of page numbers as in `extract_text/3`. Areas do not apply here.
-  Accepts the `:timeout`, `:name` and `:password` options.
+  Returns `{:error, exception}` if the server cannot read the PDF. An area
+  map gives `{:error, %FunctionClauseError{}}`. See `extract_text/3` for
+  page numbers, shared options and errors.
 
   ## Examples
 
@@ -649,7 +710,14 @@ defmodule PdfExtractor do
   end
 
   @doc """
-  Extracts the size, edges and rotation of pages from PDF binary data. See `extract_page_info/3` for details.
+  Reads page sizes, edges and rotations from PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with the width, height, rotation and edges of
+  each selected page as in `extract_page_info/3`. Returns `{:error, exception}`
+  if the server cannot read the binary. An area map gives
+  `{:error, %FunctionClauseError{}}`.
+
+  See `extract_text/3` for page numbers, shared options and errors.
 
   ## Examples
 
@@ -678,26 +746,30 @@ defmodule PdfExtractor do
   end
 
   @doc """
-  Renders PDF pages to PNG images.
+  Renders pages or areas of a PDF file as PNG images.
 
-  Each page maps to the PNG binary of the page, or of the area when one is given, so the same
-  function makes thumbnails of whole pages and crops of a single table or paragraph. Images are
-  quantized to 256 colors, which keeps them small.
+  Returns `{:ok, by_page}`. Each page number maps to a PNG binary or, for
+  a list of areas, a list of PNG binaries. Each image uses up to 256 colors.
 
-  Renders run one at a time across all servers, because PDFium, the library that draws the images,
-  is not thread-safe. The time a call waits for its turn counts towards its `:timeout`.
+  Returns `{:error, exception}` if the server cannot open the PDF or render
+  the selection. See `extract_text/3` for pages, areas, shared options and errors.
 
-  See `extract_text/3` for details on how to specify pages and areas.
+  Renders run one at a time across all servers, because PDFium, the library
+  that draws the images, is not thread-safe. The time a call waits for its
+  turn counts toward its `:timeout`.
 
-  ## Options
+  ## Image options
 
-  Besides `:timeout`, `:name` and `:password`, this function accepts:
+  - `:width` sets the target width of each page or area in pixels. Use a
+    positive integer. The height scales with the width. Rounding can change
+    the final size by a pixel.
+  - `:resolution` sets the number of pixels per inch. Use a positive number.
+    If you omit both size options, the default is 72 pixels per inch.
+  - `:antialias` smooths the edges of text and lines when `true`. It defaults
+    to `false`.
 
-  - `:width` - the width of the image in pixels. The height follows the proportions of the page
-  - `:resolution` - pixels per inch (default: `72`, which gives one pixel per point)
-  - `:antialias` - when `true`, smooths the edges of text and lines (default: `false`)
-
-  `:width` and `:resolution` cannot be given together.
+  Passing both `:width` and `:resolution`, an invalid size or a non-boolean
+  `:antialias` raises `ArgumentError`.
 
   Returns an error when the image of the full page, before an area is cut out of it, has more pixels
   than the `:max_pixels` limit in the application config (default: 50 million).
@@ -731,8 +803,14 @@ defmodule PdfExtractor do
   end
 
   @doc """
-  Renders pages from PDF binary data to PNG images. See `render_pages/3` for its options and
-  `extract_text/3` for details on how to specify pages and areas.
+  Renders pages or areas from PDF bytes in memory as PNG images.
+
+  Returns `{:ok, by_page}` with one PNG binary per page or a list of PNG
+  binaries for a list of areas. Returns `{:error, exception}` if the server
+  cannot open the binary or render the selection.
+
+  See `render_pages/3` for image options and `extract_text/3` for pages,
+  areas, shared options and errors.
 
   ## Examples
 
@@ -751,12 +829,23 @@ defmodule PdfExtractor do
   end
 
   @doc """
-  Extracts metadata from a PDF file info trailers. Typically includes "CreationDate", "ModDate", "Producer", et cetera.
+  Reads document metadata from a PDF file and returns `{:ok, metadata}`.
+
+  The map uses string keys such as `"Creator"` and `"CreationDate"`. The
+  fields depend on the file. Dates stay in PDF format. A file with no
+  metadata gives `{:ok, %{}}`.
+
+  Pass options as the second argument. Returns `{:error, exception}` if the
+  server cannot open the file or read its metadata. See `extract_text/3`
+  for shared options and errors.
 
   ## Examples
 
       iex> PdfExtractor.extract_metadata("priv/fixtures/frankenstein-mary-shelley.pdf")
       {:ok, %{"CreationDate" => "D:20260403141150", "Creator" => "PDFium", "Producer" => "PDFium"}}
+
+      iex> PdfExtractor.extract_metadata("priv/fixtures/actual-text.pdf")
+      {:ok, %{}}
 
   """
   @spec extract_metadata(file_path :: String.t(), [option()]) ::
@@ -767,8 +856,14 @@ defmodule PdfExtractor do
   end
 
   @doc """
-  Extracts metadata from PDF binary data. Similar to `extract_metadata/1` but works with PDF data in memory instead of
-  files.
+  Reads document metadata from PDF bytes in memory.
+
+  Returns `{:ok, metadata}` with the same string keys as `extract_metadata/2`.
+  The map can be empty. Returns `{:error, exception}` if the server cannot
+  open the binary or read its metadata.
+
+  Pass options as the second argument. See `extract_text/3` for shared
+  options and errors.
 
   ## Examples
 

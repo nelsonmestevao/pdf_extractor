@@ -51,8 +51,8 @@ defmodule PdfExtractor.MixProject do
 
   defp description do
     """
-    A lightweight Elixir library for extracting text from PDF files using Python's pdfplumber.
-    Supports single and multi-page extraction with optional area filtering.
+    Extract text, words, tables and metadata from PDF files, and render pages to PNG,
+    using Python's pdfplumber.
     """
   end
 
@@ -75,7 +75,20 @@ defmodule PdfExtractor.MixProject do
       name: @name,
       source_ref: "v#{@version}",
       source_url: @source_url,
-      extras: ["README.md", "CHANGELOG.md", "LICENSE"]
+      extras: ["README.md"] ++ guides() ++ ["CHANGELOG.md", "LICENSE"],
+      groups_for_extras: [Guides: ~r"^guides/[^/]+\.md$"]
+    ]
+  end
+
+  defp guides do
+    [
+      "guides/getting-started.md",
+      "guides/pages-and-areas.md",
+      "guides/text-and-words.md",
+      "guides/tables.md",
+      "guides/rendering.md",
+      "guides/errors-and-timeouts.md",
+      "guides/deployment.md"
     ]
   end
 
