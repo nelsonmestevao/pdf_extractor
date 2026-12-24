@@ -609,13 +609,52 @@ defmodule PdfExtractorTest do
 
   describe "extract_page_info/3" do
     @page_info %{
-      0 => %{width: 612.0, height: 792.0, rotation: 0},
-      1 => %{width: 595.2756, height: 841.8898, rotation: 0}
+      0 => %{
+        width: 612.0,
+        height: 792.0,
+        rotation: 0,
+        left: 0.0,
+        top: 0.0,
+        right: 612.0,
+        bottom: 792.0
+      },
+      1 => %{
+        width: 595.2756,
+        height: 841.8898,
+        rotation: 0,
+        left: 0.0,
+        top: 0.0,
+        right: 595.2756,
+        bottom: 841.8898
+      }
     }
+
+    # Hand-built: one page with "Top" and "Bottom" and /MediaBox [100 100 400 500].
+    @offset_file_path "priv/fixtures/offset-media-box.pdf"
 
     test "extracts the size of all pages when no page numbers specified" do
       assert PdfExtractor.extract_page_info(@test_file_path) == {:ok, @page_info}
       assert PdfExtractor.extract_page_info(@test_file_path, []) == {:ok, @page_info}
+    end
+
+    test "gives the edges of a page that does not start at 0,0, which work as an area" do
+      assert {:ok, %{0 => page}} = PdfExtractor.extract_page_info(@offset_file_path)
+
+      assert page == %{
+               width: 300.0,
+               height: 400.0,
+               rotation: 0,
+               left: 100.0,
+               top: -100.0,
+               right: 400.0,
+               bottom: 300.0
+             }
+
+      area = {page.left, page.top, page.right, page.bottom}
+
+      assert PdfExtractor.extract_text(@offset_file_path, %{0 => area}) ==
+               {:ok, %{0 => "Top
+Bottom"}}
     end
 
     test "extracts the size of the requested pages" do

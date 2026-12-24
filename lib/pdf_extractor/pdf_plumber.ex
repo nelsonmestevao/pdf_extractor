@@ -139,7 +139,8 @@ defmodule PdfExtractor.PdfPlumber do
       ]
 
   def extract_page_info(page, options):
-      return (float(page.width), float(page.height), page.rotation)
+      left, top, right, bottom = (float(edge) for edge in page.bbox)
+      return (float(page.width), float(page.height), page.rotation, left, top, right, bottom)
 
   def fit_width(page, width):
       # Only the part of the CropBox inside the MediaBox is rendered, but
@@ -236,7 +237,15 @@ defmodule PdfExtractor.PdfPlumber do
         }
   @type word_options :: %{font: boolean(), password: String.t() | nil}
   @type options :: %{password: String.t() | nil}
-  @type page_info :: %{width: float(), height: float(), rotation: 0 | 90 | 180 | 270}
+  @type page_info :: %{
+          width: float(),
+          height: float(),
+          rotation: 0 | 90 | 180 | 270,
+          left: float(),
+          top: float(),
+          right: float(),
+          bottom: float()
+        }
   @type render_options :: %{
           width: pos_integer() | nil,
           resolution: number() | nil,
@@ -460,8 +469,16 @@ defmodule PdfExtractor.PdfPlumber do
     %{rows: rows, left: left, right: right, top: top, bottom: bottom}
   end
 
-  defp decode_page_info({width, height, rotation}) do
-    %{width: width, height: height, rotation: rotation}
+  defp decode_page_info({width, height, rotation, left, top, right, bottom}) do
+    %{
+      width: width,
+      height: height,
+      rotation: rotation,
+      left: left,
+      top: top,
+      right: right,
+      bottom: bottom
+    }
   end
 
   @spec extract_metadata(file_path :: String.t(), options()) :: %{String.t() => term()}

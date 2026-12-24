@@ -105,12 +105,19 @@ PdfExtractor.extract_text("path/to/document.pdf", 0, layout: true)
 
 ### Page Info
 
-Use `extract_page_info/3` to get the size of each page in points, the frame the areas above use,
-and its rotation. The size of the map is the number of pages:
+Use `extract_page_info/3` to get the size of each page in points, its rotation and its edges, the
+frame the areas above use. The size of the map is the number of pages:
 
 ```elixir
 {:ok, pages} = PdfExtractor.extract_page_info("path/to/document.pdf")
-# {:ok, %{0 => %{width: 612.0, height: 792.0, rotation: 0}, 1 => ...}}
+# {:ok,
+#  %{
+#    0 => %{
+#      width: 612.0, height: 792.0, rotation: 0,
+#      left: 0.0, top: 0.0, right: 612.0, bottom: 792.0
+#    },
+#    1 => ...
+#  }}
 map_size(pages)
 ```
 

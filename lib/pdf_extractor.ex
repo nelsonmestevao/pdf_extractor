@@ -486,12 +486,17 @@ defmodule PdfExtractor do
   end
 
   @doc """
-  Extracts the size and rotation of PDF pages.
+  Extracts the size, edges and rotation of PDF pages.
 
-  Each page maps to its `:width` and `:height` in PDF points and its `:rotation` in degrees, one of
-  `0`, `90`, `180` or `270`. The sizes are the frame used by the areas of the other functions, so read
-  them before choosing a bounding box. When all pages are requested, the size of the map is the
-  number of pages of the document.
+  Each page maps to its `:width` and `:height` in PDF points, its `:rotation` in degrees, one of
+  `0`, `90`, `180` or `270`, and the `:left`, `:top`, `:right` and `:bottom` edges of the page.
+
+  The edges are the frame used by the areas and positions of the other functions, so read them before
+  choosing a bounding box. The top left corner is `0, 0` on most pages, but not on all: a page can
+  start at other coordinates, even negative ones. The area of a whole page is
+  `{left, top, right, bottom}`.
+
+  When all pages are requested, the size of the map is the number of pages of the document.
 
   Pages are an integer or a list of page numbers as in `extract_text/3`. Areas do not apply here.
   Accepts the `:timeout`, `:name` and `:password` options.
@@ -503,8 +508,24 @@ defmodule PdfExtractor do
       iex> PdfExtractor.extract_page_info("priv/fixtures/fatura.pdf")
       {:ok,
        %{
-         0 => %{width: 612.0, height: 792.0, rotation: 0},
-         1 => %{width: 595.2756, height: 841.8898, rotation: 0}
+         0 => %{
+           width: 612.0,
+           height: 792.0,
+           rotation: 0,
+           left: 0.0,
+           top: 0.0,
+           right: 612.0,
+           bottom: 792.0
+         },
+         1 => %{
+           width: 595.2756,
+           height: 841.8898,
+           rotation: 0,
+           left: 0.0,
+           top: 0.0,
+           right: 595.2756,
+           bottom: 841.8898
+         }
        }}
 
     Count the pages of a document.
@@ -522,13 +543,24 @@ defmodule PdfExtractor do
   end
 
   @doc """
-  Extracts the size and rotation of pages from PDF binary data. See `extract_page_info/3` for details.
+  Extracts the size, edges and rotation of pages from PDF binary data. See `extract_page_info/3` for details.
 
   ## Examples
 
       iex> content = File.read!("priv/fixtures/fatura.pdf")
       ...> PdfExtractor.extract_page_info_from_binary(content, 1)
-      {:ok, %{1 => %{width: 595.2756, height: 841.8898, rotation: 0}}}
+      {:ok,
+       %{
+         1 => %{
+           width: 595.2756,
+           height: 841.8898,
+           rotation: 0,
+           left: 0.0,
+           top: 0.0,
+           right: 595.2756,
+           bottom: 841.8898
+         }
+       }}
 
   """
   def extract_page_info_from_binary(binary, pages \\ [], opts \\ []) do
