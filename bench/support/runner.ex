@@ -41,7 +41,11 @@ defmodule PdfExtractor.Bench.Runner do
     {:ok, _pid} = Supervisor.start_link([PdfExtractor], strategy: :one_for_one)
 
     facts = Environment.rows() ++ [{"Mode", mode.name}]
-    Terminal.box("PdfExtractor benchmarks", facts ++ [{"Suites", Enum.join(slugs, ", ")}], :cyan)
+
+    header =
+      facts ++ [{"Load", load_fact([Environment.load()])}, {"Suites", Enum.join(slugs, ", ")}]
+
+    Terminal.box("PdfExtractor benchmarks", header, :cyan)
 
     results =
       for {slug, position} <- Enum.with_index(slugs, 1) do
@@ -90,7 +94,7 @@ defmodule PdfExtractor.Bench.Runner do
     if function_exported?(suite, :setup, 0), do: suite.setup()
 
     try do
-      {results, duration} = measure(suite, "#{position} #{suite.title()}", mode)
+      {results, measured} = measure(suite, "#{position} #{suite.title()}", mode)
       Benchee.Formatter.output(results, TerminalTable)
 
       paths =
@@ -100,7 +104,7 @@ defmodule PdfExtractor.Bench.Runner do
           slug: slug,
           title: suite.title(),
           description: suite.description(),
-          facts: facts ++ [{"Run times", run_times(results.configuration, duration)}]
+          facts: facts ++ measured
         )
 
       {:ok, paths}
@@ -149,6 +153,8 @@ defmodule PdfExtractor.Bench.Runner do
         Benchee.benchmark(acc, name, job)
       end)
 
+    load = Environment.load()
+    warn_if_busy(load)
     Progress.start(heading)
     started_at = System.monotonic_time(:nanosecond)
 
@@ -159,12 +165,39 @@ defmodule PdfExtractor.Bench.Runner do
       duration = Terminal.duration(System.monotonic_time(:nanosecond) - started_at)
       Progress.stop("#{length(results.scenarios)} scenarios in #{duration}\n")
 
-      {results |> Benchee.statistics() |> Benchee.relative_statistics(), duration}
+      measured = [
+        {"Run times", run_times(results.configuration, duration)},
+        {"Load", load_fact([load, Environment.load()])}
+      ]
+
+      {results |> Benchee.statistics() |> Benchee.relative_statistics(), measured}
     catch
       kind, reason ->
         Progress.abort()
         :erlang.raise(kind, reason, __STACKTRACE__)
     end
+  end
+
+  # Without `/proc/loadavg` there is no load, and no warning.
+  defp warn_if_busy(load) do
+    if load && load > Environment.busy_load() do
+      Terminal.box(
+        "Warning: this machine is busy",
+        [
+          "The load average is #{Environment.format_load(load)} on #{System.schedulers_online()} cores.",
+          "Other work will make these times longer and less steady.",
+          "Run again when the load is below #{Environment.format_load(Environment.busy_load())}."
+        ],
+        :yellow
+      )
+    end
+  end
+
+  defp load_fact([nil | _rest]), do: Environment.format_load(nil)
+  defp load_fact([load]), do: "#{Environment.format_load(load)} (1-minute average)"
+
+  defp load_fact([load, load_at_end]) do
+    "#{Environment.format_load(load)} at the start and #{Environment.format_load(load_at_end)} at the end (1-minute average)"
   end
 
   defp run_times(configuration, duration) do

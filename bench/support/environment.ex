@@ -26,6 +26,26 @@ defmodule PdfExtractor.Bench.Environment do
     ]
   end
 
+  @doc """
+  The load average of the last minute: how many processes ran or waited for a core, on average.
+
+  Returns `nil` on systems without `/proc/loadavg`, such as macOS.
+  """
+  @spec load() :: float() | nil
+  def load do
+    case File.read("/proc/loadavg") do
+      {:ok, content} -> content |> String.split() |> hd() |> String.to_float()
+      {:error, _reason} -> nil
+    end
+  end
+
+  @doc "A load as text."
+  def format_load(nil), do: "not available"
+  def format_load(load), do: :erlang.float_to_binary(load, decimals: 2)
+
+  @doc "The load above which other work on the machine is likely to change the numbers."
+  def busy_load, do: System.schedulers_online() / 2
+
   defp python_versions do
     {versions, _globals} =
       Pythonx.eval(

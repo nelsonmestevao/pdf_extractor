@@ -25,7 +25,8 @@ a suite says otherwise.
 
 [Benchee](https://hexdocs.pm/benchee) runs each scenario for 2 seconds to warm up, then for 5
 seconds to measure. A suite with slow calls can use other times. Each report ends with the times it
-used, the date, the commit, the machine and the versions of Elixir, Python and pdfplumber.
+used, the date, the commit, the machine, how busy it was, and the versions of Elixir, Python and
+pdfplumber.
 
 ## How to read the numbers
 
@@ -49,7 +50,9 @@ that took unusually long.
 - **Memory is not measured.** The work happens in Python, outside the memory that Erlang manages, so
   Benchee cannot see it.
 - **The machine adds noise.** Other programs, power saving and heat all change the times. Treat a
-  difference of a few percent as no difference.
+  difference of a few percent as no difference. The end of each report gives the load of the machine:
+  how many processes ran or waited for a core. When it is above half the number of cores, other work
+  probably made the times longer.
 - **Few documents.** The suites use the PDFs in `priv/fixtures`. Yours may have more pages, more
   fonts or larger images.
 - **One call at a time.** Unless a suite says otherwise, nothing else uses the server during a
