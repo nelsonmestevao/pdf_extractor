@@ -13,7 +13,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: ☁️ Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: 📃 Create GitHub release
-        uses: softprops/action-gh-release@v3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The changelog section of this version, then its compare link.
+          awk -v version="${GITHUB_REF_NAME#v}" '
+            index($0, "## [" version "]") == 1 { found = 1; next }
+            /^## \[/ || /^\[[^]]*\]: / { found = 0 }
+            found { print }
+            index($0, "[" version "]: ") == 1 { print "**Full Changelog**: " $2 }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md"

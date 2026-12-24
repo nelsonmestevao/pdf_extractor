@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ignore an ActualText that is not a string, such as `null`, instead of returning an error
 - Stop old copies of PDFs given as binaries from piling up in Python between calls, and free the parsed objects of each page once it is read, so files with many pages need less memory
 - Run Credo, Dialyzer, the docs build, the unused dependency check and the Hex package build in CI.
+- Show the changelog entries of each version in its GitHub release.
 
 ## [0.11.0] - 2026-10-18
 
