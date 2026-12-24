@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show the changelog entries of each version in its GitHub release.
 - Fix `render_pages/3` and `render_pages_from_binary/3` ignoring the exact `:width`: pages with a CropBox came out at the wrong width, and some widths came out one pixel off
 - Fix rendering from several servers or processes at once, which failed with a false `Data format error` left rendering broken until the application restarted, and could crash the Erlang VM. Renders now run one at a time across all servers
+- **Breaking:** An empty map of areas, `%{}`, returns `{:ok, %{}}` instead of every page. Pass `[]` to get every page.
 
 ## [0.11.0] - 2026-10-18
 

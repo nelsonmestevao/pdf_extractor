@@ -353,6 +353,21 @@ defmodule PdfExtractorTest do
     end
   end
 
+  describe "empty areas map" do
+    test "gives no pages in every function that takes areas" do
+      content = File.read!(@test_file_path)
+
+      assert PdfExtractor.extract_text(@test_file_path, %{}) == {:ok, %{}}
+      assert PdfExtractor.extract_text_from_binary(content, %{}) == {:ok, %{}}
+      assert PdfExtractor.extract_words(@test_file_path, %{}) == {:ok, %{}}
+      assert PdfExtractor.extract_words_from_binary(content, %{}) == {:ok, %{}}
+      assert PdfExtractor.extract_tables(@test_file_path, %{}) == {:ok, %{}}
+      assert PdfExtractor.extract_tables_from_binary(content, %{}) == {:ok, %{}}
+      assert PdfExtractor.render_pages(@test_file_path, %{}) == {:ok, %{}}
+      assert PdfExtractor.render_pages_from_binary(content, %{}) == {:ok, %{}}
+    end
+  end
+
   describe "ActualText" do
     # The font of this file maps "#" to no text, as the glyphs of some
     # generated statements do; their text is only in the ActualText around them.

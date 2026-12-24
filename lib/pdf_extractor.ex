@@ -39,6 +39,7 @@ defmodule PdfExtractor do
   - **Single area**: `%{0 => {x0, y0, x1, y1}}`
   - **Multiple areas**: `%{0 => [{x0, y0, x1, y1}, {x2, y2, x3, y3}]}`
   - **Mixed**: `%{0 => {x0, y0, x1, y1}, 1 => [{x2, y2, x3, y3}, {x4, y4, x5, y5}]}`
+  - **Empty map** `%{}`: Extract nothing, the result is `{:ok, %{}}`
 
   ## Options
 

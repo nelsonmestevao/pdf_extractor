@@ -190,7 +190,7 @@ defmodule PdfExtractor.PdfPlumber do
       results = {}
       with open_pdf(content, options) as pdf:
           total_pages = len(pdf.pages)
-          if page_numbers == []:
+          if page_numbers is None:
               page_numbers = list(range(total_pages))
           for page_number in page_numbers:
               if page_number >= 0 and page_number < total_pages:
@@ -403,6 +403,8 @@ defmodule PdfExtractor.PdfPlumber do
   end
 
   defp normalize_pages(page_number) when is_integer(page_number), do: {[page_number], %{}}
+  # `nil` asks for every page. An empty map of areas asks for none.
+  defp normalize_pages([]), do: {nil, %{}}
   defp normalize_pages(pages) when is_list(pages), do: {pages, %{}}
   defp normalize_pages(pages) when is_map(pages), do: {Map.keys(pages), pages}
 
