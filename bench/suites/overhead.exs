@@ -24,11 +24,10 @@ defmodule PdfExtractor.Bench.Suites.Overhead do
       The gap cannot tell you how much time decryption alone takes.
     - **How much time does the server add?** `extract_metadata/2` checks the options and sends
       a request to an idle server. The "no server" job calls the internal module directly.
-      The gap includes the option checks as well as the trip to the server and back. Neither
-      job waits behind other calls.
+      Subtract the "no server" median from the `extract_metadata/2` median. The gap includes
+      the option checks and the trip to the server and back. Neither job waits behind other calls.
 
-    Pythonx compiles the Python code once and reuses it. In a separate check, running the
-    source again without opening a PDF took well under 0.1 ms.
+    Pythonx compiles the Python code once and reuses it across calls.
     """
   end
 

@@ -17,10 +17,14 @@ defmodule PdfExtractor.Bench.Suites.Structured do
     Each call opens the file and reads the same page for a given input. Both word jobs return
     the position of each word. One also returns its font.
 
-    `extract_page_info/3` took the least time on both pages. It reads the page size without
-    laying out the text. Compare the other calls with `extract_text/3` on the same page. Each
-    time includes both finding the data and turning it into Elixir values. The suite does
-    not time those steps on their own.
+    Compare each median with `extract_text/3` on the same page. To see what font details
+    add, compare the two `extract_words/3` rows. Each time includes finding the data and
+    turning it into Elixir values. The suite does not time those steps on their own.
+    `extract_page_info/3` reads the page size without laying out the text.
+
+    The `:lines` and `:text` strategies can return different tables. Before timing the calls,
+    the suite checks how many tables each strategy finds and how many rows and columns each
+    table has.
 
     - **Invoice**: the first page of `fatura.pdf`, with 52 words and a table. The default `:lines`
       strategies find one table with one row, the header, because the rows below it have no drawn

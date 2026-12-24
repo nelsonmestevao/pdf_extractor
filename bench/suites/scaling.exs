@@ -28,23 +28,21 @@ defmodule PdfExtractor.Bench.Suites.Scaling do
     - **The long copy**: 100 pages, 0.4 MB. It holds the 10 full pages of the book, 10 times over. The
       suite builds it, because the book is too short to show what happens past 10 full pages.
 
-    Compare "whole book" with "10 full pages" in the rows for one call. Including the 7 pages
-    with little or no text made no measurable difference for either text or words.
+    Compare the same row for 50 and 100 full pages to see how the time changes when the page
+    count doubles. To see what the 7 pages with little or no text add, compare "whole book"
+    with "10 full pages" in the rows for one call.
 
     **One call or one per page?** Compare the two `extract_text/3` rows for the same input.
-    On the book's 10 full pages, we found no measurable difference. On all 100 pages of the long
-    copy, one call per page took about 45% longer. The suite times the whole job, including each
-    call to open the file.
+    Subtract the median for "one call" from the median for "one call per page" to find
+    the change in total time. Each call includes opening the file.
 
-    **How many pages fit in one call?** Divide the median for one call by the number of pages.
-    For 50 and 100 full pages, that gives about 53 to 55 ms per page for text and about 80 to
-    85 ms for words. Divide the default `:timeout` of 5,000 ms by those rates. That gives about
-    92 to 94 pages of text or about 59 to 63 pages of words on this machine.
+    **How many pages fit in one call?** Choose the "one call" row for text or words. Convert
+    its median to milliseconds and divide by the number of pages to get the time per page.
+    Divide the default `:timeout` of 5,000 ms by that time to estimate how many pages fit.
 
-    Treat these as rough estimates. The suite uses `timeout: :infinity` and measures each
-    scenario for 20 seconds. That gives about 2 to 4 samples for the longest jobs. Use smaller
-    batches or set a longer `:timeout` to allow for slower pages. Each call gets its own timeout,
-    which includes time spent waiting for the server.
+    The suite uses `timeout: :infinity`. Check the Samples column before you rely on the
+    estimate. Use smaller batches or set a longer `:timeout` to allow for slower pages.
+    Each call gets its own timeout, which includes time spent waiting for the server.
     """
   end
 

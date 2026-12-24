@@ -9,7 +9,7 @@ defmodule PdfExtractor.Bench.Suites.Text do
   def description do
     """
     Shows what the options of `extract_text/3` cost. Compare each option with "default" on the
-    same page. On both pages, we found no measurable difference in time.
+    same page. Subtract the default median from the option's median to get the change in time.
 
     - **default**: the page number and no options.
     - **layout: true**: keeps the position of the text by padding it with spaces and blank lines.

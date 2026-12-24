@@ -30,10 +30,10 @@ defmodule PdfExtractor.Bench.Suites.Concurrency do
     - **no server**: each caller uses the library's internal module to run the Python code
       directly. Compare this with "one server" to see what going through the server adds.
 
-    Compare the same route across caller counts to see if splitting the work saves time.
-    Within each table, compare the three routes to see if more servers help. Neither more
-    callers nor more servers made the batch faster. All servers in the same BEAM share one
-    Python interpreter. Its lock lets only one thread run Python code at a time.
+    Compare the median for the same route across caller counts to see if splitting the work
+    saves time. Within each table, compare "one server" with "one server per caller" to see if
+    a pool helps. All servers in the same BEAM share one Python interpreter. Its lock lets
+    only one thread run Python code at a time.
 
     Each call to a shared server waits for the calls ahead of it. That wait counts towards
     its `:timeout` (5 seconds by default). Allow more time if many processes share a server.
@@ -41,9 +41,8 @@ defmodule PdfExtractor.Bench.Suites.Concurrency do
     behind a long one.
 
     **Use one server for all rendering.** This suite measures text extraction. Rendering uses
-    PDFium, which is not thread-safe. In a separate test on `main`, almost every call failed
-    when four servers rendered PDFs at once. Until the library locks access to PDFium, send
-    all render calls to the same server.
+    PDFium, which is not thread-safe. Until the library locks access to PDFium, send all render
+    calls to the same server.
     """
   end
 
