@@ -337,29 +337,8 @@ defmodule PdfExtractor.PdfPlumber do
     )
   end
 
-  @type area :: {non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()}
-  @type page :: non_neg_integer()
-  @type pages :: page() | list(page()) | %{page() => area() | [area()] | nil}
-  @type word :: %{
-          required(:text) => String.t(),
-          required(:left) => float(),
-          required(:right) => float(),
-          required(:top) => float(),
-          required(:bottom) => float(),
-          optional(:font_name) => String.t(),
-          optional(:font_size) => float()
-        }
   @type word_options :: %{font: boolean(), password: String.t() | nil}
   @type options :: %{password: String.t() | nil}
-  @type page_info :: %{
-          width: float(),
-          height: float(),
-          rotation: 0 | 90 | 180 | 270,
-          left: float(),
-          top: float(),
-          right: float(),
-          bottom: float()
-        }
   @type render_options :: %{
           width: pos_integer() | nil,
           resolution: number() | nil,
@@ -367,22 +346,14 @@ defmodule PdfExtractor.PdfPlumber do
           password: String.t() | nil
         }
   @type text_options :: %{layout: boolean(), password: String.t() | nil}
-  @type table_strategy :: :lines | :lines_strict | :text
   @type table_options :: %{
-          vertical_strategy: table_strategy(),
-          horizontal_strategy: table_strategy(),
+          vertical_strategy: PdfExtractor.table_strategy(),
+          horizontal_strategy: PdfExtractor.table_strategy(),
           password: String.t() | nil
         }
-  @type table :: %{
-          rows: list(list(String.t() | nil)),
-          left: float(),
-          right: float(),
-          top: float(),
-          bottom: float()
-        }
 
-  @spec extract_text(file_path :: String.t(), pages(), text_options()) ::
-          %{page() => String.t() | list(String.t())}
+  @spec extract_text(file_path :: String.t(), PdfExtractor.pages(), text_options()) ::
+          %{PdfExtractor.page() => String.t() | list(String.t())}
   def extract_text(file_path, pages, options) do
     {page_numbers, areas} = normalize_pages(pages)
 
@@ -402,8 +373,8 @@ defmodule PdfExtractor.PdfPlumber do
     url = "https://erlang.org/download/armstrong_thesis_2003.pdf"
     url |> :httpc.request() |> elem(1) |> elem(2) |> :binary.list_to_bin() |> PdfExtractor.extract_text_from_binary()
   """
-  @spec extract_text_from_binary(binary(), pages(), text_options()) ::
-          %{page() => String.t() | list(String.t())}
+  @spec extract_text_from_binary(binary(), PdfExtractor.pages(), text_options()) ::
+          %{PdfExtractor.page() => String.t() | list(String.t())}
   def extract_text_from_binary(binary, pages, options) do
     {page_numbers, areas} = normalize_pages(pages)
 
@@ -417,8 +388,8 @@ defmodule PdfExtractor.PdfPlumber do
     )
   end
 
-  @spec extract_words(file_path :: String.t(), pages(), word_options()) ::
-          %{page() => list(word()) | list(list(word()))}
+  @spec extract_words(file_path :: String.t(), PdfExtractor.pages(), word_options()) ::
+          %{PdfExtractor.page() => list(PdfExtractor.word()) | list(list(PdfExtractor.word()))}
   def extract_words(file_path, pages, options) do
     {page_numbers, areas} = normalize_pages(pages)
 
@@ -427,8 +398,8 @@ defmodule PdfExtractor.PdfPlumber do
     |> decode_pages(&decode_word/1)
   end
 
-  @spec extract_words_from_binary(binary(), pages(), word_options()) ::
-          %{page() => list(word()) | list(list(word()))}
+  @spec extract_words_from_binary(binary(), PdfExtractor.pages(), word_options()) ::
+          %{PdfExtractor.page() => list(PdfExtractor.word()) | list(list(PdfExtractor.word()))}
   def extract_words_from_binary(binary, pages, options) do
     {page_numbers, areas} = normalize_pages(pages)
 
@@ -443,8 +414,8 @@ defmodule PdfExtractor.PdfPlumber do
     |> decode_pages(&decode_word/1)
   end
 
-  @spec extract_tables(file_path :: String.t(), pages(), table_options()) ::
-          %{page() => list(table()) | list(list(table()))}
+  @spec extract_tables(file_path :: String.t(), PdfExtractor.pages(), table_options()) ::
+          %{PdfExtractor.page() => list(PdfExtractor.table()) | list(list(PdfExtractor.table()))}
   def extract_tables(file_path, pages, options) do
     {page_numbers, areas} = normalize_pages(pages)
 
@@ -453,8 +424,8 @@ defmodule PdfExtractor.PdfPlumber do
     |> decode_pages(&decode_table/1)
   end
 
-  @spec extract_tables_from_binary(binary(), pages(), table_options()) ::
-          %{page() => list(table()) | list(list(table()))}
+  @spec extract_tables_from_binary(binary(), PdfExtractor.pages(), table_options()) ::
+          %{PdfExtractor.page() => list(PdfExtractor.table()) | list(list(PdfExtractor.table()))}
   def extract_tables_from_binary(binary, pages, options) do
     {page_numbers, areas} = normalize_pages(pages)
 
@@ -469,8 +440,12 @@ defmodule PdfExtractor.PdfPlumber do
     |> decode_pages(&decode_table/1)
   end
 
-  @spec extract_page_info(file_path :: String.t(), page() | list(page()), options()) ::
-          %{page() => page_info()}
+  @spec extract_page_info(
+          file_path :: String.t(),
+          PdfExtractor.page() | list(PdfExtractor.page()),
+          options()
+        ) ::
+          %{PdfExtractor.page() => PdfExtractor.page_info()}
   def extract_page_info(file_path, pages, options) when is_integer(pages) or is_list(pages) do
     {page_numbers, areas} = normalize_pages(pages)
 
@@ -479,8 +454,12 @@ defmodule PdfExtractor.PdfPlumber do
     |> decode_pages(&decode_page_info/1)
   end
 
-  @spec extract_page_info_from_binary(binary(), page() | list(page()), options()) ::
-          %{page() => page_info()}
+  @spec extract_page_info_from_binary(
+          binary(),
+          PdfExtractor.page() | list(PdfExtractor.page()),
+          options()
+        ) ::
+          %{PdfExtractor.page() => PdfExtractor.page_info()}
   def extract_page_info_from_binary(binary, pages, options) when is_integer(pages) or is_list(pages) do
     {page_numbers, areas} = normalize_pages(pages)
 
@@ -495,8 +474,8 @@ defmodule PdfExtractor.PdfPlumber do
     |> decode_pages(&decode_page_info/1)
   end
 
-  @spec render_pages(file_path :: String.t(), pages(), render_options()) ::
-          %{page() => binary() | list(binary())}
+  @spec render_pages(file_path :: String.t(), PdfExtractor.pages(), render_options()) ::
+          %{PdfExtractor.page() => binary() | list(binary())}
   def render_pages(file_path, pages, options) do
     {page_numbers, areas} = normalize_pages(pages)
 
@@ -510,8 +489,8 @@ defmodule PdfExtractor.PdfPlumber do
     )
   end
 
-  @spec render_pages_from_binary(binary(), pages(), render_options()) ::
-          %{page() => binary() | list(binary())}
+  @spec render_pages_from_binary(binary(), PdfExtractor.pages(), render_options()) ::
+          %{PdfExtractor.page() => binary() | list(binary())}
   def render_pages_from_binary(binary, pages, options) do
     {page_numbers, areas} = normalize_pages(pages)
 

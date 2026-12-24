@@ -58,6 +58,17 @@ defmodule PdfExtractorTest do
     assert {:ok, %{0 => _text}} = PdfExtractor.extract_text(@test_file_path, 0, name: :second_pdf)
   end
 
+  test "every public function has a spec" do
+    {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(PdfExtractor)
+    public = for {{:function, name, arity}, _, _, doc, _} <- docs, doc != :hidden, do: {name, arity}
+
+    {:ok, specs} = Code.Typespec.fetch_specs(PdfExtractor)
+    with_spec = for {name_and_arity, _} <- specs, do: name_and_arity
+
+    assert {:extract_text, 3} in public
+    assert public -- with_spec == []
+  end
+
   describe "extract_text/3" do
     test "extracts text from all pages when no page numbers specified" do
       assert {:ok, result} = PdfExtractor.extract_text(@test_file_path)

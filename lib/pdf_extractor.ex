@@ -14,13 +14,99 @@ defmodule PdfExtractor do
   @table_defaults [vertical_strategy: :lines, horizontal_strategy: :lines]
   @render_defaults [width: nil, resolution: nil, antialias: false]
 
+  @typedoc "A page number. The first page is `0`."
+  @type page :: non_neg_integer()
+
+  @typedoc """
+  A bounding box, `{left, top, right, bottom}`, in PDF points measured from the top left corner of
+  the page. The edges can be integers or floats.
+  """
+  @type area :: {number(), number(), number(), number()}
+
+  @typedoc """
+  The pages to read: one page, a list of pages, or a map from each page to an area or a list of areas.
+  An empty list means all pages. In a map, `nil` means the whole page.
+  """
+  @type pages :: page() | [page()] | %{optional(page()) => area() | [area()] | nil}
+
+  @typedoc """
+  A word and the edges of its bounding box in PDF points. The font keys are there only with
+  `font: true`.
+  """
+  @type word :: %{
+          required(:text) => String.t(),
+          required(:left) => float(),
+          required(:right) => float(),
+          required(:top) => float(),
+          required(:bottom) => float(),
+          optional(:font_name) => String.t(),
+          optional(:font_size) => float()
+        }
+
+  @typedoc "A table: its rows of cells, and the edges of its bounding box in PDF points."
+  @type table :: %{
+          rows: [[String.t() | nil]],
+          left: float(),
+          right: float(),
+          top: float(),
+          bottom: float()
+        }
+
+  @typedoc "The size and edges of a page in PDF points, and its rotation in degrees."
+  @type page_info :: %{
+          width: float(),
+          height: float(),
+          rotation: 0 | 90 | 180 | 270,
+          left: float(),
+          top: float(),
+          right: float(),
+          bottom: float()
+        }
+
+  @typedoc "How to find the edges of the tables."
+  @type table_strategy :: :lines | :lines_strict | :text
+
+  @typedoc "An option of `start_link/1`."
+  @type start_option :: {:name, GenServer.name()}
+
+  @typedoc "An option that every extraction function accepts."
+  @type option ::
+          {:timeout, timeout()} | {:name, GenServer.server()} | {:password, String.t() | nil}
+
+  @typedoc "An option of `extract_text/3` and `extract_text_from_binary/3`."
+  @type text_option :: option() | {:layout, boolean()}
+
+  @typedoc "An option of `extract_words/3` and `extract_words_from_binary/3`."
+  @type word_option :: option() | {:font, boolean()}
+
+  @typedoc "An option of `extract_tables/3` and `extract_tables_from_binary/3`."
+  @type table_option ::
+          option()
+          | {:vertical_strategy, table_strategy()}
+          | {:horizontal_strategy, table_strategy()}
+
+  @typedoc "An option of `render_pages/3` and `render_pages_from_binary/3`."
+  @type render_option ::
+          option()
+          | {:width, pos_integer() | nil}
+          | {:resolution, number() | nil}
+          | {:antialias, boolean()}
+
+  @typedoc """
+  The result of an extraction: a map from each page to its value, or an error. When a page was given
+  a list of areas, its value is a list with one item for each area.
+  """
+  @type result(value) :: {:ok, %{optional(page()) => value | [value]}} | {:error, Exception.t()}
+
   # Client
 
+  @spec start_link([start_option()]) :: GenServer.on_start()
   def start_link(opts \\ []) do
     opts = Keyword.validate!(opts, name: __MODULE__)
     GenServer.start_link(__MODULE__, [], name: opts[:name])
   end
 
+  @spec child_spec([start_option()]) :: Supervisor.child_spec()
   def child_spec(opts) do
     opts |> super() |> Supervisor.child_spec(id: Keyword.get(opts, :name, __MODULE__))
   end
@@ -154,6 +240,7 @@ defmodule PdfExtractor do
        }}
 
   """
+  @spec extract_text(file_path :: String.t(), pages(), [text_option()]) :: result(String.t())
   def extract_text(file_path, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name, layout: layout, password: password} =
       validate_opts!(opts, layout: false)
@@ -228,6 +315,7 @@ defmodule PdfExtractor do
        }}
 
   """
+  @spec extract_text_from_binary(binary(), pages(), [text_option()]) :: result(String.t())
   def extract_text_from_binary(binary, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name, layout: layout, password: password} =
       validate_opts!(opts, layout: false)
@@ -330,6 +418,7 @@ defmodule PdfExtractor do
        }}
 
   """
+  @spec extract_words(file_path :: String.t(), pages(), [word_option()]) :: result([word()])
   def extract_words(file_path, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name, password: password, font: font} =
       validate_opts!(opts, font: false)
@@ -361,6 +450,7 @@ defmodule PdfExtractor do
        }}
 
   """
+  @spec extract_words_from_binary(binary(), pages(), [word_option()]) :: result([word()])
   def extract_words_from_binary(binary, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name, password: password, font: font} =
       validate_opts!(opts, font: false)
@@ -457,6 +547,7 @@ defmodule PdfExtractor do
        }}
 
   """
+  @spec extract_tables(file_path :: String.t(), pages(), [table_option()]) :: result([table()])
   def extract_tables(file_path, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_opts!(opts, @table_defaults)
     options = Map.take(opts, [:vertical_strategy, :horizontal_strategy, :password])
@@ -485,6 +576,7 @@ defmodule PdfExtractor do
        }}
 
   """
+  @spec extract_tables_from_binary(binary(), pages(), [table_option()]) :: result([table()])
   def extract_tables_from_binary(binary, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_opts!(opts, @table_defaults)
     options = Map.take(opts, [:vertical_strategy, :horizontal_strategy, :password])
@@ -543,6 +635,8 @@ defmodule PdfExtractor do
       17
 
   """
+  @spec extract_page_info(file_path :: String.t(), page() | [page()], [option()]) ::
+          {:ok, %{optional(page()) => page_info()}} | {:error, Exception.t()}
   def extract_page_info(file_path, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
     call(name, :extract_page_info, [file_path, pages, %{password: password}], timeout)
@@ -569,6 +663,8 @@ defmodule PdfExtractor do
        }}
 
   """
+  @spec extract_page_info_from_binary(binary(), page() | [page()], [option()]) ::
+          {:ok, %{optional(page()) => page_info()}} | {:error, Exception.t()}
   def extract_page_info_from_binary(binary, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
 
@@ -621,6 +717,7 @@ defmodule PdfExtractor do
       {200, 26}
 
   """
+  @spec render_pages(file_path :: String.t(), pages(), [render_option()]) :: result(binary())
   def render_pages(file_path, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_render_opts!(opts)
     options = Map.take(opts, [:width, :resolution, :antialias, :password])
@@ -640,6 +737,7 @@ defmodule PdfExtractor do
       {200, 259}
 
   """
+  @spec render_pages_from_binary(binary(), pages(), [render_option()]) :: result(binary())
   def render_pages_from_binary(binary, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_render_opts!(opts)
     options = Map.take(opts, [:width, :resolution, :antialias, :password])
@@ -655,6 +753,8 @@ defmodule PdfExtractor do
       {:ok, %{"CreationDate" => "D:20260403141150", "Creator" => "PDFium", "Producer" => "PDFium"}}
 
   """
+  @spec extract_metadata(file_path :: String.t(), [option()]) ::
+          {:ok, %{optional(String.t()) => term()}} | {:error, Exception.t()}
   def extract_metadata(file_path, opts \\ []) do
     %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
     call(name, :extract_metadata, [file_path, %{password: password}], timeout)
@@ -671,6 +771,8 @@ defmodule PdfExtractor do
       {:ok, %{"CreationDate" => "D:20260403141150", "Creator" => "PDFium", "Producer" => "PDFium"}}
 
   """
+  @spec extract_metadata_from_binary(binary(), [option()]) ::
+          {:ok, %{optional(String.t()) => term()}} | {:error, Exception.t()}
   def extract_metadata_from_binary(binary, opts \\ []) do
     %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
 
