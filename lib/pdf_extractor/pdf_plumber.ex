@@ -1,6 +1,8 @@
 defmodule PdfExtractor.PdfPlumber do
   @moduledoc false
 
+  alias PdfExtractor.PythonTerm
+
   # Shared by every Python snippet. Pythonx hands binaries to Python as bytes,
   # so the password is decoded before reaching pdfplumber, which expects a str.
   #
@@ -217,14 +219,14 @@ defmodule PdfExtractor.PdfPlumber do
 
   def extract_words(page, options):
       if options["font"]:
-          return [
+          return encode_term([
               (word["text"], float(word["x0"]), float(word["x1"]), float(word["top"]), float(word["bottom"]), font_name(word["fontname"]), float(word["size"]))
               for word in page.extract_words(extra_attrs=["fontname", "size"])
-          ]
-      return [
+          ])
+      return encode_term([
           (word["text"], float(word["x0"]), float(word["x1"]), float(word["top"]), float(word["bottom"]))
           for word in page.extract_words()
-      ]
+      ])
 
   def font_name(name):
       # Embedded fonts carry a subset tag, such as "ABCDEF+Helvetica-Bold".
@@ -235,10 +237,10 @@ defmodule PdfExtractor.PdfPlumber do
           "vertical_strategy": options["vertical_strategy"],
           "horizontal_strategy": options["horizontal_strategy"],
       }
-      return [
+      return encode_term([
           (table.extract(), float(table.bbox[0]), float(table.bbox[1]), float(table.bbox[2]), float(table.bbox[3]))
           for table in page.find_tables(settings)
-      ]
+      ])
 
   def extract_page_info(page, options):
       left, top, right, bottom = (float(edge) for edge in page.bbox)
@@ -540,7 +542,8 @@ defmodule PdfExtractor.PdfPlumber do
       })
 
     """
-    #{@python_prelude}#{@python_extract_code}
+    #{@python_prelude}#{PythonTerm.encoder()}
+    #{@python_extract_code}
 
     main(#{content_expr}, page_numbers, areas, #{extractor}, options)
     """
@@ -549,10 +552,15 @@ defmodule PdfExtractor.PdfPlumber do
     |> Pythonx.decode()
   end
 
-  # Python returns structured values as tuples. A page value is one tuple, a list of
-  # tuples, or a list of lists of tuples when several areas were requested.
+  # Python returns structured values as tuples. A page value is one tuple, or a list of
+  # tuples encoded as one binary, or a list of such binaries when several areas were
+  # requested.
   defp decode_pages(by_page, decode_one) do
     Map.new(by_page, fn {page_number, value} -> {page_number, decode_value(value, decode_one)} end)
+  end
+
+  defp decode_value(bytes, decode_one) when is_binary(bytes) do
+    bytes |> PythonTerm.decode() |> decode_value(decode_one)
   end
 
   defp decode_value(values, decode_one) when is_list(values) do
