@@ -22,10 +22,12 @@ defmodule PdfExtractor.Bench.Suites.Render do
       without it.
     - `page` renders the full page. `area` renders a box of 200 by 100 points, about 4% of the page.
 
-    An area saves less time than its size suggests. The library draws the full page first, cuts the
-    area out and packs only that part. Compare `area, resolution 150` with `page, resolution 150`.
-    With `width`, the area itself gets that width. An area 200 points wide at width 800 needs the
-    full page drawn 2448 pixels wide, so compare `area, width 800` with `page, resolution 300`.
+    At the same resolution, the area took about half as long as the full page. Compare
+    `area, resolution 150` with `page, resolution 150`.
+
+    At the same output width, the area took about 2.4 times as long as the full page. Compare
+    `area, width 800` with `page, width 800`. The library scales the full page until the area is
+    800 pixels wide, then crops it. For this box, it draws a page 2,448 pixels wide.
 
     The size of each image, to relate time to output:
 

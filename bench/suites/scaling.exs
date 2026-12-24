@@ -7,9 +7,10 @@ defmodule PdfExtractor.Bench.Suites.Scaling do
   # The pages of the book with more than 1,500 characters. The other 7 hold little or no text.
   @full_pages [3, 4, 5, 6, 14, 15, 2, 8, 9, 13]
 
-  # The full pages of the book, 10 times over. `setup/0` builds it.
-  @long_copy "tmp/bench/scaling-100-pages.pdf"
+  # The full pages of the book, 10 times over. `setup/0` builds it. The name lists the pages, so a
+  # change of `@full_pages` builds a new file.
   @long_copy_pages 100
+  @long_copy "tmp/bench/scaling-#{@long_copy_pages}-pages-of-#{Enum.join(@full_pages, "-")}.pdf"
 
   @impl true
   def title, do: "Scaling with the number of pages"
@@ -27,33 +28,30 @@ defmodule PdfExtractor.Bench.Suites.Scaling do
     - **The long copy**: 100 pages, 0.4 MB. It holds the 10 full pages of the book, 10 times over. The
       suite builds it, because the book is too short to show what happens past 10 full pages.
 
-    All inputs but "whole book" use only full pages, so twice the pages means about twice the work.
+    Compare "whole book" with "10 full pages" in the rows for one call. Including the 7 pages
+    with little or no text made no measurable difference for either text or words.
 
-    **How to read it.** Compare the inputs to see the growth. Compare "one call" with "one call per
-    page" within an input to see what it costs to open the file again for each page. That cost depends
-    on how many pages the file has, not on its size in MB, because each call lists all the pages of the
-    file. It is about 10 ms for the book and 25 ms for the long copy. A full page takes far longer than
-    10 ms, so the two ways are close on the book. The gap is wider on the long copy.
+    **One call or one per page?** Compare the two `extract_text/3` rows for the same input.
+    On the book's 10 full pages, we found no measurable difference. On all 100 pages of the long
+    copy, one call per page took about 45% longer. The suite times the whole job, including each
+    call to open the file.
 
-    The whole book costs little more than its 10 full pages: the amount of text matters more than the
-    number of pages.
+    **How many pages fit in one call?** Divide the median for one call by the number of pages.
+    For 50 and 100 full pages, that gives about 53 to 55 ms per page for text and about 80 to
+    85 ms for words. Divide the default `:timeout` of 5,000 ms by those rates. That gives about
+    92 to 94 pages of text or about 59 to 63 pages of words on this machine.
 
-    **How to pick a `:timeout`.** The time grows in a straight line. Divide the time of the "100 full
-    pages" input by 100 to get the time per page, then divide 5,000 ms by that. At about 70 ms per page
-    for text and 120 ms for words, the default timeout of 5 seconds fits roughly 70 full pages of
-    text or 40 full pages of words. Stay well below that, or pass a longer `:timeout`: a slower
-    machine or denser pages take more time. The server handles one call at a time, and the time
-    a call waits for its turn counts towards its timeout too. With one call per page, each page gets
-    its own timeout.
-
-    The inputs with 50 and 100 pages take several seconds per call, so they get only one or a few
-    samples each. Trust them for the size of the numbers, not for small differences.
+    Treat these as rough estimates. The suite uses `timeout: :infinity` and measures each
+    scenario for 20 seconds. That gives about 2 to 4 samples for the longest jobs. Use smaller
+    batches or set a longer `:timeout` to allow for slower pages. Each call gets its own timeout,
+    which includes time spent waiting for the server.
     """
   end
 
-  # One call with 100 pages takes longer than any warmup, so a short one keeps the suite quick.
+  # One call with 100 pages takes several seconds. It needs a long run to get more than one sample,
+  # and it takes longer than any warmup, so a short one is enough.
   @impl true
-  def options, do: [warmup: 1]
+  def options, do: [warmup: 1, time: 20]
 
   @impl true
   def setup do

@@ -1,17 +1,38 @@
 <%
-  import Benchee.Formatter.Markdown.Helpers, only: [scenarios: 2]
+  import Benchee.Formatter.Markdown.Helpers
   import Benchee.Formatter.Markdown.Templates
 
   alias PdfExtractor.Bench.Report
 
-  comparison? = suite |> scenarios(input) |> length() > 1
+  scenarios = scenarios(suite, input)
+  units = units(scenarios, suite)
   graphs = Report.graphs_url(suite, input)
 %>
 <%= "### #{input}\n" %>
 
-
-<%= :scenarios |> render(suite: suite, input: input) |> Report.visible_table() %>
-<%= if comparison? do %>
+<table>
+  <tr>
+    <th>Name</th>
+    <th style="text-align: right">IPS</th>
+    <th style="text-align: right">Average</th>
+    <th style="text-align: right">Deviation</th>
+    <th style="text-align: right">Median</th>
+    <th style="text-align: right">99th&nbsp;%</th>
+    <th style="text-align: right">Samples</th>
+  </tr>
+<%= for %{name: name, run_time_data: %{statistics: statistics}} <- scenarios do %>
+  <tr>
+    <td style="white-space: nowrap"><%= name %></td>
+    <td style="white-space: nowrap; text-align: right"><%= count_output(statistics.ips, units.ips) %></td>
+    <td style="white-space: nowrap; text-align: right"><%= duration_output(statistics.average, units.run_time) %></td>
+    <td style="white-space: nowrap; text-align: right"><%= deviation_output(statistics.std_dev_ratio) %></td>
+    <td style="white-space: nowrap; text-align: right"><%= duration_output(statistics.median, units.run_time) %></td>
+    <td style="white-space: nowrap; text-align: right"><%= duration_output(statistics.percentiles[99], units.run_time) %></td>
+    <td style="white-space: nowrap; text-align: right"><%= statistics.sample_size %></td>
+  </tr>
+<% end %>
+</table>
+<%= if length(scenarios) > 1 do %>
 
 Compared with the fastest:
 

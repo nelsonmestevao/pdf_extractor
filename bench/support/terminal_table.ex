@@ -13,7 +13,7 @@ defmodule PdfExtractor.Bench.TerminalTable do
   alias Benchee.Conversion.Scale
   alias PdfExtractor.Bench.Terminal
 
-  @columns ["name", "ips", "average", "deviation", "median", "99th %", "slower"]
+  @columns ["name", "ips", "average", "deviation", "median", "99th %", "samples", "slower"]
 
   @impl true
   def format(suite, _options) do
@@ -63,6 +63,7 @@ defmodule PdfExtractor.Bench.TerminalTable do
       DeviationPercent.format(statistics.std_dev_ratio),
       scale(statistics.median, units.run_time),
       scale(statistics.percentiles[99], units.run_time),
+      Integer.to_string(statistics.sample_size),
       slower(statistics.relative_more)
     ]
   end

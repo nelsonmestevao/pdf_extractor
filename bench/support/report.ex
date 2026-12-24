@@ -61,8 +61,17 @@ defmodule PdfExtractor.Bench.Report do
     "#{results.configuration.assigns.report.url}/#{FileCreation.interleave(@index, [input, "comparison"])}"
   end
 
-  @doc "Benchee gives its tables a width of 1%, which hides them in the pages of ex_doc."
-  def visible_table(html), do: String.replace(html, ~s(<table style="width: 1%">), "<table>")
+  @doc """
+  Repairs a table of benchee_markdown for the pages of ex_doc.
+
+  Its width of 1% hides the table there. The comparison table does not close its header row, which
+  makes the page invalid in the EPUB.
+  """
+  def visible_table(html) do
+    html
+    |> String.replace(~s(<table style="width: 1%">), "<table>")
+    |> String.replace(~r{</th>\s*<tr>}, "</th>\n  </tr>\n  <tr>")
+  end
 
   @doc """
   Lists the reports of `dir` in its `overview.md`, between the two `suites` markers.

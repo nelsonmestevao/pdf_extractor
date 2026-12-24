@@ -4,33 +4,31 @@ defmodule PdfExtractor.Bench.Suites.Overhead do
 
   alias PdfExtractor.PdfPlumber
 
-  @plumber_path "lib/pdf_extractor/pdf_plumber.ex"
-
   @impl true
   def title, do: "Call overhead"
 
   @impl true
   def description do
     """
-    Measures the fixed cost of a call, and what the way you pass the PDF adds to it. Each table is
-    one document: a tiny file, an invoice, the same invoice encrypted with a password, and a book.
+    Times small calls and compares a file path with a binary. Each table covers one file.
+    The suite uses a tiny PDF, an invoice, a copy of the invoice with a password and a book.
 
-    - **What is the least a call can cost?** `extract_metadata/2` opens the file and lays out no
-      page. `extract_page_info/3` also reads the size of the first page. Both do little work, so
-      most of their time is the cost of opening the document.
+    - **How much time does a small job take?** `extract_metadata/2` opens the file without laying
+      out a page. `extract_page_info/3` reads the size of the first page. Neither job times the
+      work of opening the file on its own.
     - **File path or binary?** Compare `extract_text/3` with `extract_text_from_binary/3`. Both read
-      the first page. The binary is already in memory: the time to read it from disk is not counted.
-    - **What does a password cost?** Compare the same row in the two invoice tables. Both files hold
-      the same text, but they are stored in different ways: only the plain one packs its objects
-      into compressed streams. So the gap is not the cost of decryption alone, and the encrypted
-      file can even be faster to open.
-    - **What does the server add?** `extract_metadata/2, no server` calls the internal module from
-      the calling process. The gap to `extract_metadata/2` is the cost of going through the
-      `PdfExtractor` process when it is idle. It does not show the wait when other calls are queued.
-    - **What does the Python source cost?** Each call hands its Python source to the interpreter,
-      which compiles it once and then runs it again each time. `Python source only` runs the source
-      behind the text and page info calls without opening a PDF. It ignores the document, so it
-      should be the same in every table.
+      the first page. The suite reads the binary from disk before the clock starts. Each call
+      copies it into Python.
+    - **What does a password cost?** Compare the same row in the two invoice tables. Both files
+      hold the same text, but only the plain one packs its objects into compressed streams.
+      The gap cannot tell you how much time decryption alone takes.
+    - **How much time does the server add?** `extract_metadata/2` checks the options and sends
+      a request to an idle server. The "no server" job calls the internal module directly.
+      The gap includes the option checks as well as the trip to the server and back. Neither
+      job waits behind other calls.
+
+    Pythonx compiles the Python code once and reuses it. In a separate check, running the
+    source again without opening a PDF took well under 0.1 ms.
     """
   end
 
@@ -46,8 +44,6 @@ defmodule PdfExtractor.Bench.Suites.Overhead do
 
   @impl true
   def jobs do
-    source = python_source()
-
     %{
       "extract_metadata/2" => fn %{path: path, opts: opts} ->
         {:ok, _metadata} = PdfExtractor.extract_metadata(path, opts)
@@ -63,9 +59,6 @@ defmodule PdfExtractor.Bench.Suites.Overhead do
       end,
       "extract_text_from_binary/3" => fn %{binary: binary, opts: opts} ->
         {:ok, %{0 => _text}} = PdfExtractor.extract_text_from_binary(binary, 0, opts)
-      end,
-      "Python source only" => fn _document ->
-        {nil, _globals} = Pythonx.eval(source, %{})
       end
     }
   end
@@ -79,20 +72,5 @@ defmodule PdfExtractor.Bench.Suites.Overhead do
       password: password,
       opts: [timeout: :infinity, password: password]
     }
-  end
-
-  # The library keeps its Python source in private module attributes. Reading them from the file
-  # measures the real source without a copy that could go out of date.
-  defp python_source do
-    {_ast, attributes} =
-      @plumber_path
-      |> File.read!()
-      |> Code.string_to_quoted!()
-      |> Macro.prewalk(%{}, fn
-        {:@, _, [{name, _, [value]}]} = node, found when is_binary(value) -> {node, Map.put(found, name, value)}
-        node, found -> {node, found}
-      end)
-
-    Map.fetch!(attributes, :python_prelude) <> Map.fetch!(attributes, :python_extract_code)
   end
 end

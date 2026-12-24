@@ -3,7 +3,7 @@ defmodule PdfExtractor.Bench.Runner do
   Runs the suites in `bench/suites` and writes their reports.
 
       mix bench                      # every suite
-      mix bench --only text,tables   # some suites, by slug
+      mix bench --only text,render   # some suites, by slug
       mix bench --quick              # short runs, to check that the suites work
 
   A full run writes its reports to `guides/benchmarks`, which is part of the documentation. The
@@ -91,9 +91,11 @@ defmodule PdfExtractor.Bench.Runner do
 
   defp run(slug, position, mode, facts) do
     suite = load!(slug)
-    if function_exported?(suite, :setup, 0), do: suite.setup()
 
+    # `teardown/0` also cleans up after a `setup/0` that fails halfway. It may fail itself then, so
+    # the first error is reported before it runs.
     try do
+      if function_exported?(suite, :setup, 0), do: suite.setup()
       {results, measured} = measure(suite, "#{position} #{suite.title()}", mode)
       Benchee.Formatter.output(results, TerminalTable)
 
@@ -108,19 +110,25 @@ defmodule PdfExtractor.Bench.Runner do
         )
 
       {:ok, paths}
+    catch
+      kind, reason -> report_failure(slug, kind, reason, __STACKTRACE__)
     after
       if function_exported?(suite, :teardown, 0), do: suite.teardown()
     end
   catch
-    # A job failed in a process of its own, and Erlang has already logged why.
-    :exit, {_reason, {Task, :await, _args}} ->
-      Terminal.puts(Owl.Data.tag("\n#{slug} failed. The error is above.\n", :red))
-      :error
+    kind, reason -> report_failure(slug, kind, reason, __STACKTRACE__)
+  end
 
-    kind, reason ->
-      Terminal.puts(Owl.Data.tag("\n#{slug} failed.\n#{Exception.format(kind, reason, __STACKTRACE__)}", :red))
+  # A job failed in a process of its own, and Erlang has already logged why.
+  defp report_failure(slug, :exit, {_reason, {Task, :await, _args}}, _stacktrace) do
+    Terminal.puts(Owl.Data.tag("\n#{slug} failed. The error is above.\n", :red))
+    :error
+  end
 
-      :error
+  defp report_failure(slug, kind, reason, stacktrace) do
+    Terminal.puts(Owl.Data.tag("\n#{slug} failed.\n#{Exception.format(kind, reason, stacktrace)}", :red))
+
+    :error
   end
 
   defp load!(slug) do

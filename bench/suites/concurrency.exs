@@ -27,20 +27,23 @@ defmodule PdfExtractor.Bench.Suites.Concurrency do
     - **one server**: every caller uses the same `PdfExtractor` server, which takes one call at a time.
     - **one server per caller**: each caller has its own server, started with
       `PdfExtractor.start_link(name: ...)`.
-    - **no server**: each caller runs the Python code itself, through the private module
-      `PdfExtractor.PdfPlumber`. It is here only to show the cost of the server.
+    - **no server**: each caller uses the library's internal module to run the Python code
+      directly. Compare this with "one server" to see what going through the server adds.
 
-    If callers could work in parallel, the time would drop as their number grows. It should stay
-    about the same on every route. All servers in a BEAM share one Python interpreter, and its
-    global lock lets only one thread run Python code at a time.
+    Compare the same route across caller counts to see if splitting the work saves time.
+    Within each table, compare the three routes to see if more servers help. Neither more
+    callers nor more servers made the batch faster. All servers in the same BEAM share one
+    Python interpreter. Its lock lets only one thread run Python code at a time.
 
-    So do not start more servers to extract text faster. The time to finish a batch depends on how
-    much work it holds, not on how many processes ask for it. With one server, a call also waits for
-    all the calls ahead of it, and that wait counts towards its `:timeout` (5 seconds by default).
-    Set a longer one if many processes share a server.
+    Each call to a shared server waits for the calls ahead of it. That wait counts towards
+    its `:timeout` (5 seconds by default). Allow more time if many processes share a server.
+    The suite measures how long the batch takes. It does not show how long a short call waits
+    behind a long one.
 
-    A second server does help in one case, which this suite does not measure: a short call does not
-    have to wait for a long one to finish. The two take turns, so the long call gets slower.
+    **Use one server for all rendering.** This suite measures text extraction. Rendering uses
+    PDFium, which is not thread-safe. In a separate test on `main`, almost every call failed
+    when four servers rendered PDFs at once. Until the library locks access to PDFium, send
+    all render calls to the same server.
     """
   end
 

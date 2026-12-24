@@ -8,8 +8,8 @@ defmodule PdfExtractor.Bench.Suites.Text do
   @impl true
   def description do
     """
-    Shows what the options of `extract_text/3` cost. Every scenario reads the same single page, so
-    the gap to "default" is the cost, or the gain, of the option.
+    Shows what the options of `extract_text/3` cost. Compare each option with "default" on the
+    same page. On both pages, we found no measurable difference in time.
 
     - **default**: the page number and no options.
     - **layout: true**: keeps the position of the text by padding it with spaces and blank lines.
@@ -17,17 +17,20 @@ defmodule PdfExtractor.Bench.Suites.Text do
     - **four areas**: the page cut into four bands, from top to bottom. No band cuts through a line,
       so together they return the same text as "default".
     - **whole page as an area**: one area as large as the page. It returns the same text as
-      "default", so the gap is the cost of using an area at all.
+      "default".
 
     There are two inputs. The sparse page is page 0 of `fatura.pdf`, an invoice with 12 short lines
     (275 characters). The dense page is page 5 of `frankenstein-mary-shelley.pdf`, a full page of
     prose with 37 lines (2,623 characters). Page numbers start at 0.
 
-    Compare scenarios within one input. Every call also opens the file and reads the whole page, even
-    when it asks for a small area, so do not expect a quarter of the page to take a quarter of the
-    time.
+    Even for a small area, pdfplumber reads and lays out the whole page before it selects the
+    text in the box.
     """
   end
+
+  # The options change the time by little, so each one needs many samples.
+  @impl true
+  def options, do: [time: 15]
 
   @impl true
   def inputs do

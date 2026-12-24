@@ -8,7 +8,7 @@ defmodule PdfExtractor.Bench.Suite do
 
   The runner starts a `PdfExtractor` server under its default name before any suite runs. For each
   suite it calls `c:setup/0`, then `c:inputs/0` and `c:jobs/0`, and `c:teardown/0` at the end, even
-  when a job fails.
+  when `c:setup/0` or a job fails.
   """
 
   @typedoc "What a job receives: the value of the input it runs against."

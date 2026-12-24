@@ -13,17 +13,14 @@ defmodule PdfExtractor.Bench.Suites.Structured do
   @impl true
   def description do
     """
-    Compares what each kind of extraction costs on the same page: plain text, words with their
-    position, words with their font, tables, and page info. Every call opens the file and reads one
-    page.
+    This suite compares the time it takes to extract text, words, tables and page info.
+    Each call opens the file and reads the same page for a given input. Both word jobs return
+    the position of each word. One also returns its font.
 
-    `extract_page_info/3` is the lowest cost a call can have here. It opens the file but does not
-    lay out the page. All the others lay out the page first, and that step takes a large part of
-    their time. The gaps between those others show what each kind of result adds. For words, most of
-    what is added is the work of turning each word from a Python value into an Elixir one, not the
-    work of finding it on the page.
-
-    There are two inputs:
+    `extract_page_info/3` took the least time on both pages. It reads the page size without
+    laying out the text. Compare the other calls with `extract_text/3` on the same page. Each
+    time includes both finding the data and turning it into Elixir values. The suite does
+    not time those steps on their own.
 
     - **Invoice**: the first page of `fatura.pdf`, with 52 words and a table. The default `:lines`
       strategies find one table with one row, the header, because the rows below it have no drawn
@@ -31,9 +28,8 @@ defmodule PdfExtractor.Bench.Suites.Structured do
       columns that also takes in the text above the table.
     - **Prose**: the seventh page of `frankenstein-mary-shelley.pdf`, the page with the most words
       in the book (484). It has no table. The `:lines` strategies find nothing. The `:text`
-      strategies take the lines of prose for one table of 37 rows and 7 columns, and cut words in
-      half to fill it. That result is wrong, so its time shows only what the search costs on a full
-      page.
+      strategies mistake the prose for one table of 37 rows and 7 columns. The time includes
+      the work of returning that table.
     """
   end
 
