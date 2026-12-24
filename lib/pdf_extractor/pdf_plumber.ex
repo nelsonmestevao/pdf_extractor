@@ -9,9 +9,9 @@ defmodule PdfExtractor.PdfPlumber do
   # pdfplumber ignores. Every page is laid out by pdfplumber's
   # PDFPageAggregatorWithMarkedContent, so a subclass takes its place. It
   # keeps one character per span, with the ActualText and a box around all the
-  # characters of the span on that line. Spans can be nested: the outer
-  # ActualText wins. The interpreter outlives each snippet: the subclass is
-  # installed only once.
+  # characters of the span on that line, and the space after it if the span
+  # ends in one. Spans can be nested: the outer ActualText wins. The
+  # interpreter outlives each snippet: the subclass is installed only once.
   @python_prelude """
   import pdfplumber
   import logging
@@ -33,13 +33,17 @@ defmodule PdfExtractor.PdfPlumber do
               span = self.spans[-1] if self.spans else None
               text = props.get("ActualText") if isinstance(props, dict) else None
               if span is None and isinstance(text, bytes):
-                  span = {"text": decode_text(text), "char": None}
+                  span = {"text": decode_text(text), "char": None, "blank": None}
               self.spans.append(span)
 
           def end_tag(self):
               super().end_tag()
-              if self.spans:
-                  self.spans.pop()
+              span = self.spans.pop() if self.spans else None
+              closed = span is not None and span not in self.spans
+              if closed and span["blank"] is not None:
+                  # A space after the word is not part of it, but ends it.
+                  span["char"]._text = span["text"].rstrip() or span["text"]
+                  self.cur_item._objs.append(span["blank"])
 
           def render_char(self, *args, **kwargs):
               advance = super().render_char(*args, **kwargs)
@@ -53,7 +57,9 @@ defmodule PdfExtractor.PdfPlumber do
               else:
                   self.cur_item._objs.pop()
                   if span["char"] is not None:
-                      self.widen(span["char"], char)
+                      span["blank"] = char if char._text.isspace() else None
+                      if span["blank"] is None:
+                          self.widen(span["char"], char)
               return advance
 
           def widen(self, first, char):

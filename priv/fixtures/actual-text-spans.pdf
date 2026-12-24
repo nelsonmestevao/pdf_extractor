@@ -3,7 +3,7 @@
 << /Type /Catalog /Pages 2 0 R >>
 endobj
 2 0 obj
-<< /Type /Pages /Kids [3 0 R 5 0 R 8 0 R 10 0 R] /Count 4 >>
+<< /Type /Pages /Kids [3 0 R 5 0 R 8 0 R 10 0 R 12 0 R] /Count 5 >>
 endobj
 3 0 obj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >>
@@ -55,22 +55,35 @@ BT /F1 12 Tf 72 720 Td (This is ) Tj
 ( up) Tj ET
 endstream
 endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 13 0 R /Resources << /Font << /F1 7 0 R >> >> >>
+endobj
+13 0 obj
+<< /Length 260 >>
+stream
+BT /F1 10 Tf 72 720 Td /Span << /ActualText (hello) >> BDC (hello ) Tj EMC (world) Tj ET
+BT /F1 10 Tf 72 700 Td /Span << /ActualText (Total ) >> BDC (Total ) Tj EMC (42) Tj ET
+BT /F1 10 Tf 72 680 Td /Span << /ActualText (Paid ) >> BDC (Paid) Tj EMC (now) Tj ET
+endstream
+endobj
 xref
-0 12
+0 14
 0000000000 65535 f 
 0000000009 00000 n 
 0000000058 00000 n 
-0000000134 00000 n 
-0000000260 00000 n 
-0000000807 00000 n 
-0000000933 00000 n 
-0000001066 00000 n 
-0000001163 00000 n 
-0000001289 00000 n 
-0000001411 00000 n 
-0000001539 00000 n 
+0000000141 00000 n 
+0000000267 00000 n 
+0000000814 00000 n 
+0000000940 00000 n 
+0000001073 00000 n 
+0000001170 00000 n 
+0000001296 00000 n 
+0000001418 00000 n 
+0000001546 00000 n 
+0000001717 00000 n 
+0000001845 00000 n 
 trailer
-<< /Size 12 /Root 1 0 R >>
+<< /Size 14 /Root 1 0 R >>
 startxref
-1710
+2157
 %%EOF
