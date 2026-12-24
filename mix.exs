@@ -13,6 +13,7 @@ defmodule PdfExtractor.MixProject do
       version: @version,
       elixir: "~> 1.15",
       start_permanent: Mix.env() == :prod,
+      elixirc_paths: elixirc_paths(Mix.env()),
       deps: deps(),
       description: description(),
       package: package(),
@@ -29,9 +30,22 @@ defmodule PdfExtractor.MixProject do
     ]
   end
 
+  def cli do
+    [preferred_envs: [bench: :bench]]
+  end
+
+  defp elixirc_paths(:bench), do: ["lib", "bench/support"]
+  defp elixirc_paths(_env), do: ["lib"]
+
   defp deps do
     [
       {:pythonx, "~> 0.4.12"},
+
+      # benchmarks
+      {:benchee, "~> 1.5", only: :bench},
+      {:benchee_html, "~> 1.0", only: :bench},
+      {:benchee_markdown, "~> 0.3.4", only: :bench},
+      {:owl, "~> 0.13.1", only: [:bench, :dev]},
 
       # tools
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
@@ -45,6 +59,7 @@ defmodule PdfExtractor.MixProject do
 
   defp aliases do
     [
+      bench: ["run bench/run.exs"],
       "lint.dialyzer": ["dialyzer --format dialyxir"]
     ]
   end
