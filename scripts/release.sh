@@ -4,9 +4,10 @@
 #
 #   scripts/release.sh <major|minor|patch|X.Y.Z>
 #
-# Bumps the version in mix.exs and README.md, moves the [Unreleased] changelog
-# entries under the new version, commits, tags, pushes (which triggers the
-# GitHub release workflow) and publishes to Hex.
+# Checks the Hex login, CI, tests, docs and package first. Then bumps the version
+# in mix.exs and README.md, moves the [Unreleased] changelog entries under the
+# new version, commits, tags, pushes (which triggers the GitHub release workflow)
+# and publishes to Hex.
 
 set -euo pipefail
 
@@ -24,6 +25,41 @@ confirm() {
   read -r -p "$1 [y/N] " answer
   [[ "$answer" =~ ^[Yy]$ ]]
 }
+
+# How far the release got. Decides what to clean up or explain on exit.
+stage="checks"
+package_dir=""
+
+on_exit() {
+  local status=$?
+  [[ -z "$package_dir" ]] || rm -rf "$package_dir"
+  [[ "$status" -ne 0 ]] || return 0
+
+  case "$stage" in
+    bump)
+      git checkout --quiet HEAD -- mix.exs README.md CHANGELOG.md
+      echo "error: v$new was not released, changes reverted" >&2
+      ;;
+    push)
+      cat >&2 <<EOF
+error: v$new is committed here but the push did not finish. To finish the release:
+  git tag -a v$new -m "Version $new"   # only if the tag is missing
+  git push --atomic origin $MAIN_BRANCH v$new
+  mix hex.publish
+EOF
+      ;;
+    publish)
+      cat >&2 <<EOF
+error: v$new is tagged and pushed, but mix hex.publish did not finish.
+Do not run this script again for v$new. To finish the release:
+  git checkout v$new
+  mix hex.publish
+  git checkout $MAIN_BRANCH
+EOF
+      ;;
+  esac
+}
+trap on_exit EXIT
 
 [[ $# -eq 1 ]] || die "usage: $0 <major|minor|patch|X.Y.Z>"
 
@@ -62,14 +98,30 @@ echo
 
 # Checks
 
+echo "==> Checking the Hex login"
+# Hex exits with 0 even when nobody is logged in, so read its output too.
+hex_user=$(mix hex.user whoami </dev/null 2>&1) && [[ "$hex_user" != *"Failed to auth"* ]] ||
+  die "not logged in to Hex, run: mix hex.user auth"
+
+echo "==> Waiting for CI"
+head=$(git rev-parse HEAD)
+ci_run=$(gh run list --workflow ci.yml --branch "$MAIN_BRANCH" --event push --commit "$head" \
+  --limit 1 --json databaseId --jq '.[0].databaseId')
+[[ -n "$ci_run" ]] || die "no CI run found for $head"
+gh run watch "$ci_run" --compact --exit-status || die "CI failed for $head, see: gh run view $ci_run"
+
 echo "==> Running checks"
 mix format --check-formatted
 mix test --warnings-as-errors
+mix docs --warnings-as-errors
+package_dir=$(mktemp -d)
+mix hex.build --unpack -o "$package_dir"
 
 # Bump version
 
 echo "==> Bumping version"
 today=$(date +%Y-%m-%d)
+stage="bump"
 
 perl -pi -e "s/^  \@version \"\Q$current\E\"$/  \@version \"$new\"/" mix.exs
 perl -pi -e "s/\{:pdf_extractor, \"~> \Q$current\E\"\}/{:pdf_extractor, \"~> $new\"}/" README.md
@@ -82,17 +134,18 @@ mix test test/readme_test.exs
 
 git --no-pager diff
 
-confirm "Commit, tag, push and publish v$new?" || {
-  git checkout -- mix.exs README.md CHANGELOG.md
-  die "aborted, changes reverted"
-}
+confirm "Commit, tag, push and publish v$new?" || die "aborted"
 
 # Release
 
 git commit --quiet -am "Release $new"
+stage="push"
 git tag -a "v$new" -m "Version $new"
 git push --atomic origin "$MAIN_BRANCH" "v$new"
 
-mix hex.publish
+stage="publish"
+# --yes: the question above already asked. Hex exits with 0 on a "no" to its own.
+mix hex.publish --yes
+stage="done"
 
 echo "==> Released v$new"
