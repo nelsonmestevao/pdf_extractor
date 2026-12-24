@@ -1,0 +1,63 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R 8 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 496 >>
+stream
+BT /F1 12 Tf 72 720 Td (of) Tj
+/Span << /ActualText (fi) >> BDC (AB) Tj EMC
+(ce) Tj ET
+BT /F1 12 Tf 72 700 Td /Span << /ActualText (hello) >> BDC /P << /MCID 0 >> BDC (ABCDEF) Tj EMC EMC
+( outer) Tj ET
+BT /F1 12 Tf 72 680 Td /Span << /ActualText (hello) >> BDC (AB) Tj /Inner BMC (CD) Tj EMC (EF) Tj EMC
+( inner) Tj ET
+BT /F1 12 Tf 72 660 Td (Paid) Tj
+/Span << /ActualText () >> BDC (....) Tj EMC ET
+BT /F1 12 Tf 72 640 Td /Span << /ActualText (wrapped) >> BDC (wrap-) Tj 0 -20 Td (ped) Tj EMC ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>
+endobj
+6 0 obj
+<< /Length 83 >>
+stream
+BT /F1 12 Tf 0 1 -1 0 200 100 Tm /Span << /ActualText (x) >> BDC (ABCDEF) Tj EMC ET
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 9 0 R /Resources << /Font << /F1 7 0 R >> >> >>
+endobj
+9 0 obj
+<< /Length 72 >>
+stream
+BT /F1 12 Tf 72 720 Td /Span << /ActualText null >> BDC (kept) Tj EMC ET
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000127 00000 n 
+0000000253 00000 n 
+0000000800 00000 n 
+0000000926 00000 n 
+0000001059 00000 n 
+0000001156 00000 n 
+0000001282 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+1404
+%%EOF

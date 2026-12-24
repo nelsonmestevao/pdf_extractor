@@ -7,9 +7,11 @@ defmodule PdfExtractor.PdfPlumber do
   # Some PDFs draw characters with glyphs that map to no text and give their
   # text only as the ActualText of the marked content around them, which
   # pdfplumber ignores. Every page is laid out by pdfplumber's
-  # PDFPageAggregatorWithMarkedContent, so a subclass that gives the first
-  # character of such a span its ActualText, and the others none, takes its
-  # place. The interpreter outlives each snippet: it is installed only once.
+  # PDFPageAggregatorWithMarkedContent, so a subclass takes its place. It
+  # keeps one character per span, with the ActualText and the width of all the
+  # characters of the span on that line. Spans can be nested: the outer
+  # ActualText wins. The interpreter outlives each snippet: the subclass is
+  # installed only once.
   @python_prelude """
   import pdfplumber
   import logging
@@ -22,23 +24,45 @@ defmodule PdfExtractor.PdfPlumber do
 
   if not hasattr(pdfplumber_page, "ActualTextAggregator"):
       class ActualTextAggregator(pdfplumber_page.PDFPageAggregatorWithMarkedContent):
-          actual_text = None
+          def __init__(self, *args, **kwargs):
+              super().__init__(*args, **kwargs)
+              self.spans = []
 
           def begin_tag(self, tag, props=None):
               super().begin_tag(tag, props)
+              span = self.spans[-1] if self.spans else None
               text = props.get("ActualText") if isinstance(props, dict) else None
-              self.actual_text = decode_text(text) if isinstance(text, bytes) else text
+              if span is None and isinstance(text, bytes):
+                  span = {"text": decode_text(text), "char": None}
+              self.spans.append(span)
 
           def end_tag(self):
               super().end_tag()
-              self.actual_text = None
+              if self.spans:
+                  self.spans.pop()
 
           def render_char(self, *args, **kwargs):
               advance = super().render_char(*args, **kwargs)
-              if self.actual_text is not None and self.cur_item._objs:
-                  self.cur_item._objs[-1]._text = self.actual_text
-                  self.actual_text = ""
+              span = self.spans[-1] if self.spans else None
+              if span is None:
+                  return advance
+              char = self.cur_item._objs[-1]
+              if span["char"] is None and span["text"]:
+                  char._text = span["text"]
+                  span["char"] = char
+              else:
+                  self.cur_item._objs.pop()
+                  if span["char"] is not None:
+                      self.widen(span["char"], char)
               return advance
+
+          def widen(self, first, char):
+              # Only along the line: a span can go on in the next line.
+              x0, y0, x1, y1 = first.bbox
+              if first.upright and char.y0 < y1 and char.y1 > y0:
+                  first.set_bbox((min(x0, char.x0), y0, max(x1, char.x1), y1))
+              elif not first.upright and char.x0 < x1 and char.x1 > x0:
+                  first.set_bbox((x0, min(y0, char.y0), x1, max(y1, char.y1)))
 
       pdfplumber_page.ActualTextAggregator = ActualTextAggregator
       pdfplumber_page.PDFPageAggregatorWithMarkedContent = ActualTextAggregator
