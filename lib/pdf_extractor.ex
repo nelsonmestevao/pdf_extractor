@@ -547,6 +547,9 @@ defmodule PdfExtractor do
   function makes thumbnails of whole pages and crops of a single table or paragraph. Images are
   quantized to 256 colors, which keeps them small.
 
+  Renders run one at a time across all servers, because PDFium, the library that draws the images,
+  is not thread-safe. The time a call waits for its turn counts towards its `:timeout`.
+
   See `extract_text/3` for details on how to specify pages and areas.
 
   ## Options

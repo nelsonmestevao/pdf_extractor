@@ -785,6 +785,100 @@ defmodule PdfExtractorTest do
     end
   end
 
+  # PDFium is not thread-safe, so only one render may be inside it at a time.
+  describe "rendering at the same time" do
+    test "works from several servers, for files, binaries and areas" do
+      content = File.read!(@test_file_path)
+      area = %{0 => {0, 180, 595, 260}}
+
+      renders = [
+        &PdfExtractor.render_pages(@test_file_path, [], name: &1, timeout: 60_000),
+        &PdfExtractor.render_pages(@test_file_path, area, name: &1, timeout: 60_000),
+        &PdfExtractor.render_pages_from_binary(content, [], name: &1, timeout: 60_000),
+        &PdfExtractor.render_pages_from_binary(content, area, name: &1, timeout: 60_000)
+      ]
+
+      jobs =
+        for {render, index} <- Enum.with_index(renders) do
+          name = :"render_server_#{index}"
+          start_supervised!({PdfExtractor, name: name}, id: name)
+          fn -> render.(name) end
+        end
+
+      assert_one_at_a_time(jobs)
+    end
+
+    test "works from several processes without a server" do
+      options = %{width: nil, resolution: nil, antialias: false, password: nil}
+      job = fn -> PdfExtractor.PdfPlumber.render_pages(@test_file_path, [], options) end
+
+      assert_one_at_a_time(List.duplicate(job, 4))
+    end
+
+    test "leaves no PDFium document open after an error" do
+      # The error keeps the Python traceback alive. A document in it would be
+      # closed later, while another server may be rendering.
+      assert {:error, %Pythonx.Error{} = error} =
+               PdfExtractor.render_pages(@test_file_path, 0, width: 1_000_000_000)
+
+      {open_documents, _globals} =
+        Pythonx.eval(
+          """
+          import gc
+          import pypdfium2
+          sum(isinstance(value, pypdfium2.PdfDocument) for value in gc.get_objects())
+          """,
+          %{}
+        )
+
+      assert Pythonx.decode(open_documents) == 0
+      assert Exception.message(error) =~ "Error"
+    end
+
+    # Renders that overlap in PDFium fail only now and then, so this counts them
+    # instead. The sleep lets every waiting render in if nothing holds it back.
+    defp assert_one_at_a_time(jobs) do
+      expected = Enum.map(jobs, & &1.())
+
+      {_result, globals} =
+        Pythonx.eval(
+          """
+          import time
+          from pdfplumber import display
+
+          original = display.get_page_image
+          inside = []
+          overlaps = []
+
+          def get_page_image(*args, **kwargs):
+              inside.append(1)
+              try:
+                  time.sleep(0.02)
+                  overlaps.append(len(inside) - 1)
+                  return original(*args, **kwargs)
+              finally:
+                  inside.pop()
+
+          display.get_page_image = get_page_image
+          """,
+          %{}
+        )
+
+      on_exit(fn -> Pythonx.eval("display.get_page_image = original", globals) end)
+
+      results =
+        jobs
+        |> Enum.flat_map(&List.duplicate(&1, 3))
+        |> Enum.map(&Task.async/1)
+        |> Task.await_many(60_000)
+
+      overlaps = Pythonx.decode(globals["overlaps"])
+      assert length(overlaps) >= 3 * length(jobs)
+      assert Enum.all?(overlaps, &(&1 == 0))
+      assert results == Enum.flat_map(expected, &List.duplicate(&1, 3))
+    end
+  end
+
   describe "password option" do
     test "returns error for an encrypted file without the right password" do
       assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_text(@encrypted_file_path)

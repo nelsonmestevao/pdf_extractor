@@ -17,11 +17,18 @@ defmodule PdfExtractor.PdfPlumber do
   # reference cycles. Snippets pop the PDF binary from them, and open_pdf closes
   # the stream that holds it, so old PDFs do not pile up there. The server process
   # still refers to the last ones until the BEAM collects its garbage.
+  #
+  # PDFium, which draws the images, is not thread-safe, and Pythonx runs each
+  # calling process in its own thread. One lock for the whole interpreter makes
+  # renders take turns. It lives in the pdfplumber module because each snippet
+  # has its own globals.
   @python_prelude """
   import pdfplumber
   import logging
   import math
   import re
+  import threading
+  import traceback
   from contextlib import contextmanager
   from io import BytesIO
   from pdfminer.utils import decode_text
@@ -84,6 +91,8 @@ defmodule PdfExtractor.PdfPlumber do
 
       pdfplumber_page.ActualTextAggregator = ActualTextAggregator
       pdfplumber_page.PDFPageAggregatorWithMarkedContent = ActualTextAggregator
+
+  render_lock = vars(pdfplumber_page).setdefault("render_lock", threading.Lock())
 
   @contextmanager
   def open_pdf(content, options):
@@ -157,7 +166,14 @@ defmodule PdfExtractor.PdfPlumber do
       resolution = options["resolution"]
       if options["width"] is not None:
           page, resolution = fit_width(page, options["width"])
-      image = page.to_image(resolution=resolution, antialias=options["antialias"])
+      with render_lock:
+          try:
+              image = page.to_image(resolution=resolution, antialias=options["antialias"])
+          except BaseException as error:
+              # The traceback keeps the PDFium document open. Close it now, while
+              # no other thread is in PDFium, and not when the error is freed.
+              traceback.clear_frames(error.__traceback__)
+              raise
       buffer = BytesIO()
       image.save(buffer, format="PNG")
       return buffer.getvalue()
