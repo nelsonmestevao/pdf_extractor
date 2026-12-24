@@ -8,25 +8,26 @@ which options to pass.
 
 <!-- findings: write this section by hand after a full run. The runner never changes it. -->
 
-We ran the suites three times. We report medians from the third run, the quietest overall.
-The load ranged from about 1.1 to 7.4 on 8 cores. We set aside the first run because the
-machine was busy. We count a difference only if the same choice took more than about 25%
+We ran the suites three times. We report medians from the third run. The load ranged from
+about 1.1 to 7.4 on 8 cores, so the machine was not idle. We set aside the first run because
+the machine was busy. We count a difference only if the same choice took more than about 25%
 longer in both the second and third runs.
 Each report lists the commit we used, and we must check these findings again after each new run.
 
 - **[Plain text](text.md) took about 27 ms on the sparse invoice page and about 62 ms on the
   dense book page.** Turning on `layout: true` or selecting one or four areas made no
   measurable difference. pdfplumber reads and lays out the whole page before it selects an area.
-- **[Words with fonts and tables with `:text`](structured.md) had the highest medians on dense
-  prose.** Words without fonts took about 83 ms, about 31% longer than plain text on that
-  page. With fonts, the same job took about 120 ms, about 40% longer than without them.
-  The `:text` strategy took about 110 ms, or about 1.7 times as long as plain text. It
-  mistook the prose for a table. The default `:lines` strategy found none.
+- **[Words and tables with `:text`](structured.md) took longer than plain text on dense
+  prose.** Words took about 83 ms, about 31% longer than plain text on that page. The
+  `:text` strategy took about 110 ms, or about 1.7 times as long as plain text. It mistook
+  the prose for a table. The default `:lines` strategy found none. Words with fonts took
+  about 120 ms in this run, but later checks on a quieter machine put the cost of fonts at
+  about 10%. So we do not count it.
 - **[Doubling the page count from 50 to 100](scaling.md) roughly doubled the time.** Text
   took about 56 ms per dense page and words took about 66 to 67 ms. At those rates, the
   default 5-second `:timeout` would fit about 89 pages of text or about 75 pages of words.
-  The 100-page jobs gave us only 3 or 4 samples each. Leave room for slower pages and
-  time spent waiting for the server.
+  The 100-page jobs gave us only 3 or 4 samples each, and the second run fit only about 62
+  pages of words. Leave room for slower pages and time spent waiting for the server.
 - **[Ask for several pages in one call](scaling.md) on long files.** For 100 pages of text,
   one call per page took about 41% longer than one call for all pages. On the book's 10 full
   pages, we found no measurable difference.
