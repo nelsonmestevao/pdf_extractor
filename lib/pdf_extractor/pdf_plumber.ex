@@ -22,15 +22,25 @@ defmodule PdfExtractor.PdfPlumber do
   # calling process in its own thread. One lock for the whole interpreter makes
   # renders take turns. It lives in the pdfplumber module because each snippet
   # has its own globals.
+  #
+  # Python shares the memory of the BEAM, so a PDF that needs too much of it
+  # gets the whole node killed. The limits stop the work before that: one on the
+  # pixels pdfium draws, one on the bytes a stream unpacks to. pdfminer retries
+  # with no limit after a zlib.error, so going over must raise something else.
   @python_prelude """
   import pdfplumber
   import logging
   import math
+  import pypdfium2
   import re
   import threading
   import traceback
+  import types
+  import zlib
   from contextlib import contextmanager
   from io import BytesIO
+  from pdfminer import pdftypes
+  from pdfminer.lzw import LZWDecoder
   from pdfminer.utils import decode_text
   from pdfplumber import page as pdfplumber_page
   from pdfplumber.utils import get_bbox_overlap
@@ -95,8 +105,57 @@ defmodule PdfExtractor.PdfPlumber do
 
   render_lock = vars(pdfplumber_page).setdefault("render_lock", threading.Lock())
 
+  if not hasattr(pdftypes, "limits"):
+      def check_stream_size(output):
+          limit = pdftypes.limits["max_stream_bytes"]
+          if len(output) > limit:
+              raise ValueError(f"unpacked stream is over the limit of {limit} bytes (max_stream_bytes)")
+
+      def join_chunks(chunks):
+          output = bytearray()
+          for chunk in chunks:
+              output += chunk
+              check_stream_size(output)
+          return bytes(output)
+
+      def zlib_decompress(data):
+          stream = zlib.decompressobj()
+          # One byte more than the limit is enough to know that it is over.
+          output = stream.decompress(data, pdftypes.limits["max_stream_bytes"] + 1)
+          check_stream_size(output)
+          if not stream.eof:
+              raise zlib.error("incomplete stream")
+          return output
+
+      def run_length_chunks(data):
+          position = 0
+          while position < len(data) and data[position] != 128:
+              length = data[position]
+              if length < 128:
+                  yield data[position + 1:position + 2 + length]
+                  position += 2 + length
+              else:
+                  yield data[position + 1:position + 2] * (257 - length)
+                  position += 2
+
+      def render(self, scale=1, **kwargs):
+          limit = pdftypes.limits["max_pixels"]
+          width, height = (math.ceil(size * scale) for size in self.get_size())
+          if width * height > limit:
+              raise ValueError(f"image of {width} x {height} pixels is over the limit of {limit} (max_pixels)")
+          return pdfium_render(self, scale=scale, **kwargs)
+
+      pdfium_render = pypdfium2.PdfPage.render
+      pypdfium2.PdfPage.render = render
+      pdftypes.zlib = types.SimpleNamespace(
+          decompress=zlib_decompress, decompressobj=zlib.decompressobj, error=zlib.error
+      )
+      pdftypes.lzwdecode = lambda data: join_chunks(LZWDecoder(BytesIO(data)).run())
+      pdftypes.rldecode = lambda data: join_chunks(run_length_chunks(data))
+
   @contextmanager
   def open_pdf(content, options):
+      pdftypes.limits = options["limits"]
       password = options.get("password")
       if password is not None:
           password = password.decode("utf-8")
@@ -435,7 +494,7 @@ defmodule PdfExtractor.PdfPlumber do
       Map.merge(bindings, %{
         "page_numbers" => page_numbers,
         "areas" => areas,
-        "options" => options
+        "options" => put_limits(options)
       })
 
     """
@@ -499,7 +558,7 @@ defmodule PdfExtractor.PdfPlumber do
 
     main(file_path.decode('utf-8'), options)
     """
-    |> Pythonx.eval(%{"file_path" => file_path, "options" => options})
+    |> Pythonx.eval(%{"file_path" => file_path, "options" => put_limits(options)})
     |> elem(0)
     |> Pythonx.decode()
   end
@@ -511,9 +570,25 @@ defmodule PdfExtractor.PdfPlumber do
 
     main(BytesIO(globals().pop('binary')), options)
     """
-    |> Pythonx.eval(%{"binary" => binary, "options" => options})
+    |> Pythonx.eval(%{"binary" => binary, "options" => put_limits(options)})
     |> elem(0)
     |> Pythonx.decode()
+  end
+
+  defp put_limits(options) do
+    limits =
+      Map.new([max_pixels: 50_000_000, max_stream_bytes: 100_000_000], fn {key, default} ->
+        {key, validate_limit!(key, Application.get_env(:pdf_extractor, key, default))}
+      end)
+
+    Map.put(options, :limits, limits)
+  end
+
+  defp validate_limit!(_key, limit) when is_integer(limit) and limit > 0, do: limit
+
+  defp validate_limit!(key, limit) do
+    raise ArgumentError,
+          "expected #{inspect(key)} to be a positive integer, got: #{inspect(limit)}"
   end
 
   defp version do

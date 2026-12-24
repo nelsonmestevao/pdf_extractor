@@ -1129,6 +1129,105 @@ defmodule PdfExtractorTest do
         do: {width, actual}
   end
 
+  describe "max_pixels limit" do
+    test "returns an error for a page that is too large, without drawing it", %{pid: pid} do
+      pdf = build_pdf("", media_box: "0 0 14400 14400")
+
+      assert {:error, %Pythonx.Error{} = error} = PdfExtractor.render_pages_from_binary(pdf)
+      assert Exception.message(error) =~ "14400 x 14400 pixels is over the limit of 50000000"
+      assert Process.alive?(pid)
+    end
+
+    test "counts the full page when only a small area is requested" do
+      assert {:error, %Pythonx.Error{} = error} =
+               PdfExtractor.render_pages(@test_file_path, %{0 => {0, 0, 10, 10}}, width: 400)
+
+      assert Exception.message(error) =~ "24480 x 31680 pixels is over the limit"
+    end
+
+    test "can be changed in the application config" do
+      put_config(:max_pixels, 612 * 792)
+      assert {:ok, %{0 => _png}} = PdfExtractor.render_pages(@test_file_path, 0)
+
+      put_config(:max_pixels, 612 * 792 - 1)
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.render_pages(@test_file_path, 0)
+    end
+  end
+
+  describe "max_stream_bytes limit" do
+    test "returns an error for a stream that unpacks to more than the default", %{pid: pid} do
+      # 101 MB of spaces, packed twice, make a PDF smaller than 2 KB.
+      pdf =
+        " "
+        |> String.duplicate(101_000_000)
+        |> :zlib.compress()
+        |> :zlib.compress()
+        |> build_pdf(filter: "/FlateDecode /FlateDecode")
+
+      assert byte_size(pdf) < 2_000
+      assert {:error, %Pythonx.Error{} = error} = PdfExtractor.extract_text_from_binary(pdf)
+      assert Exception.message(error) =~ "stream is over the limit of 100000000 bytes"
+      assert Process.alive?(pid)
+    end
+
+    # Each of these unpacks to 1000 spaces.
+    for {filter, data} <- [
+          {"/FlateDecode", :zlib.compress(String.duplicate(" ", 1000))},
+          {"/RunLengthDecode", String.duplicate(<<157, " ">>, 10) <> <<128>>},
+          # Code 256 clears the table, 32 is a space and 257 ends the data.
+          {"/LZWDecode", for(_ <- 1..1000, into: <<>>, do: <<256::9, 32::9>>) <> <<257::9, 0::7>>}
+        ] do
+      test "applies to #{filter} and can be changed in the application config" do
+        pdf = build_pdf(unquote(data), filter: unquote(filter))
+
+        put_config(:max_stream_bytes, 1000)
+        assert PdfExtractor.extract_text_from_binary(pdf) == {:ok, %{0 => ""}}
+
+        put_config(:max_stream_bytes, 999)
+        assert {:error, %Pythonx.Error{} = error} = PdfExtractor.extract_text_from_binary(pdf)
+        assert Exception.message(error) =~ "stream is over the limit of 999 bytes"
+      end
+    end
+
+    test "still reads a stream that is cut short" do
+      data = :zlib.compress("BT ET")
+      pdf = build_pdf(binary_part(data, 0, byte_size(data) - 4), filter: "/FlateDecode")
+
+      assert PdfExtractor.extract_text_from_binary(pdf) == {:ok, %{0 => ""}}
+    end
+  end
+
+  test "returns an error when a limit in the application config is not a positive integer" do
+    for key <- [:max_pixels, :max_stream_bytes], value <- [0, nil, "100"] do
+      put_config(key, value)
+      assert {:error, %ArgumentError{message: message}} = PdfExtractor.extract_metadata(@test_file_path)
+      assert message =~ "expected #{inspect(key)} to be a positive integer"
+      Application.delete_env(:pdf_extractor, key)
+    end
+  end
+
+  defp put_config(key, value) do
+    Application.put_env(:pdf_extractor, key, value)
+    on_exit(fn -> Application.delete_env(:pdf_extractor, key) end)
+  end
+
+  # A PDF of one page that has `content` as its content stream. It has no xref
+  # table: pdfminer and pdfium find the objects without it. pdfminer then reads
+  # up to "endstream", so nothing may come between it and the content.
+  defp build_pdf(content, opts) do
+    media_box = Keyword.get(opts, :media_box, "0 0 612 792")
+    filter = Keyword.get(opts, :filter, "")
+
+    """
+    %PDF-1.7
+    1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
+    2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
+    3 0 obj <</Type /Page /Parent 2 0 R /MediaBox [#{media_box}] /Contents 4 0 R /Resources <<>>>> endobj
+    4 0 obj <</Filter [#{filter}] /Length #{byte_size(content)}>>
+    stream
+    """ <> content <> "endstream endobj\ntrailer <</Root 1 0 R>>\n%%EOF\n"
+  end
+
   # Width and height from the IHDR chunk that follows the 8 byte PNG signature.
   defp png_size(<<0x89, "PNG\r\n\x1a\n", _length::32, "IHDR", width::32, height::32, _::binary>>) do
     {width, height}

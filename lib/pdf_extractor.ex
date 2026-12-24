@@ -599,6 +599,9 @@ defmodule PdfExtractor do
 
   `:width` and `:resolution` cannot be given together.
 
+  Returns an error when the image of the full page, before an area is cut out of it, has more pixels
+  than the `:max_pixels` limit in the application config (default: 50 million).
+
   ## Examples
 
     Render a thumbnail of the first page.

@@ -131,6 +131,24 @@ Give it a `:width` in pixels or a `:resolution` in pixels per inch:
 File.write!("page-0.png", png)
 ```
 
+### Memory Limits
+
+Python runs inside the Erlang VM, so a PDF that uses too much memory can take the whole node down.
+Two limits make the functions return `{:error, exception}` instead. Change them in your config:
+
+```elixir
+config :pdf_extractor,
+  max_pixels: 50_000_000,       # largest image to draw
+  max_stream_bytes: 100_000_000 # largest size of one stream of the PDF once unpacked
+```
+
+These are the defaults. `render_pages/3` always draws the full page and then cuts out the area, so
+`:max_pixels` counts the full page. A small area with a large `:width` can go over it.
+
+`:max_stream_bytes` counts each stream on its own. It does not cover `render_pages/3`, where a
+different library unpacks the streams. The limits lower the risk of files from strangers, but do not
+remove it: such a file can still take the node down.
+
 ### Encrypted Files
 
 Every function takes a `:password` option for encrypted PDFs. Without it, or with a wrong one,
