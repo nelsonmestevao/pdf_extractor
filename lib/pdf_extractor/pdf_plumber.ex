@@ -45,6 +45,7 @@ defmodule PdfExtractor.PdfPlumber do
   from pdfminer.utils import decode_text
   from pdfplumber import page as pdfplumber_page
   from pdfplumber.utils import get_bbox_overlap
+  from pdfplumber.utils.exceptions import PdfminerException
 
   logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
@@ -187,16 +188,26 @@ defmodule PdfExtractor.PdfPlumber do
   @contextmanager
   def open_pdf(content, options):
       pdftypes.limits = options["limits"]
-      password = options.get("password")
-      if password is not None:
-          password = password.decode("utf-8")
       try:
-          with pdfplumber.open(content, password=password) as pdf:
+          with open_with_password(content, options.get("password")) as pdf:
               yield pdf
       finally:
           # pdfplumber leaves streams it did not open to the caller.
           if isinstance(content, BytesIO):
               content.close()
+
+  def open_with_password(content, password):
+      if password is None:
+          return pdfplumber.open(content)
+      # A Unicode error prints the text it failed on, which here is the password.
+      try:
+          password = password.decode("utf-8")
+          return pdfplumber.open(content, password=password)
+      except (UnicodeError, PdfminerException) as error:
+          cause = error.args[0] if isinstance(error, PdfminerException) else error
+          if isinstance(cause, UnicodeError) and cause.object == password:
+              raise ValueError("the password has characters that this PDF cannot use") from None
+          raise
 
   """
 

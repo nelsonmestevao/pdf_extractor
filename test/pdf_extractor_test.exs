@@ -1070,13 +1070,36 @@ defmodule PdfExtractorTest do
       refute to_string(:io_lib.format("~p", [request])) =~ @fake_password
     end
 
-    test "does not show in the error about an unknown option" do
-      error =
-        assert_raise ArgumentError, ~r/unknown keys \[:timeot\]/, fn ->
-          PdfExtractor.extract_text(@test_file_path, [], password: @fake_password, timeot: 1)
-        end
+    test "does not show in the errors about the options" do
+      for {opts, message} <- [
+            {[password: @fake_password, timeot: 1], ~r/^unknown keys \[:timeot\]/},
+            {[pasword: @fake_password], ~r/^unknown keys \[:pasword\], the allowed keys are: .*:password/},
+            {[password: nil, password: @fake_password], ~r/^duplicate keys \[:password\]/},
+            {%{password: @fake_password}, ~r/^expected the options to be a keyword list$/}
+          ] do
+        {error, stacktrace} =
+          try do
+            PdfExtractor.extract_text(@test_file_path, [], opts)
+          rescue
+            error -> {error, __STACKTRACE__}
+          end
 
-      refute error.message =~ @fake_password
+        assert %ArgumentError{} = error
+        assert error.message =~ message
+        refute Exception.format(:error, error, stacktrace) =~ @fake_password
+      end
+    end
+
+    test "does not show in the error when it has characters the PDF cannot use" do
+      # The encryption of this file allows only Latin-1 passwords. The second one is not valid UTF-8.
+      for password <- [@fake_password <> "€", @fake_password <> <<0xE9>>] do
+        assert {:error, %Pythonx.Error{} = error} =
+                 PdfExtractor.extract_metadata(@encrypted_file_path, password: password)
+
+        assert Exception.message(error) =~ "the password has characters that this PDF cannot use"
+        refute inspect(error) =~ @fake_password
+        refute Exception.message(error) =~ @fake_password
+      end
     end
 
     test "does not show in the error about its type" do

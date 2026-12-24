@@ -681,20 +681,28 @@ defmodule PdfExtractor do
   defp deadline(:infinity), do: :infinity
   defp deadline(timeout), do: System.monotonic_time(:millisecond) + timeout
 
-  # The password stays out of what `Keyword.validate!/2` checks, because its error prints all
-  # options. It travels inside a function, so exit reasons and crash logs do not print it.
+  # The errors name only the keys: a value can be the password, even under a misspelled key. The
+  # password travels inside a function, so exit reasons and crash logs do not print it.
   defp validate_opts!(opts, extra_defaults \\ []) do
-    {password, opts} = Keyword.pop(opts, :password)
-    validate_opt!({:password, password})
+    defaults = [timeout: @default_timeout, name: __MODULE__, password: nil] ++ extra_defaults
 
-    opts =
-      Keyword.validate!(
-        opts,
-        [timeout: @default_timeout, name: __MODULE__, password: nil] ++ extra_defaults
-      )
+    if not Keyword.keyword?(opts) do
+      raise ArgumentError, "expected the options to be a keyword list"
+    end
 
-    Enum.each(opts, &validate_opt!/1)
-    opts |> Map.new() |> Map.put(:password, fn -> password end)
+    case Keyword.validate(opts, defaults) do
+      {:ok, opts} ->
+        Enum.each(opts, &validate_opt!/1)
+        password = opts[:password]
+        %{Map.new(opts) | password: fn -> password end}
+
+      {:error, keys} ->
+        allowed = Keyword.keys(defaults)
+        kind = if keys -- allowed == [], do: "duplicate", else: "unknown"
+
+        raise ArgumentError,
+              "#{kind} keys #{inspect(keys)}, the allowed keys are: #{inspect(allowed)}"
+    end
   end
 
   defp validate_opt!({:password, password}) when is_binary(password) or is_nil(password), do: :ok
