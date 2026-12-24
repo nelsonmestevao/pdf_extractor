@@ -686,6 +686,17 @@ defmodule PdfExtractorTest do
       assert wrong_widths(&PdfExtractor.render_pages(@cropbox_file_path, %{0 => area}, width: &1)) == []
     end
 
+    test "renders areas as wide as the visible page or wider exactly at the requested width" do
+      # The size `extract_page_info/3` gives, which is wider than the CropBox.
+      area = {0, 0, 612, 792}
+      assert wrong_widths(&PdfExtractor.render_pages(@cropbox_file_path, %{0 => area}, width: &1)) == []
+
+      # A little narrower than the page, which is 595.28 points wide.
+      area = {0, 270, 595, 840}
+      assert {:ok, %{1 => png}} = PdfExtractor.render_pages(@test_file_path, %{1 => area}, width: 2165)
+      assert {2165, _height} = png_size(png)
+    end
+
     test "keeps the proportions of the visible page and of areas" do
       assert {:ok, %{0 => png}} = PdfExtractor.render_pages(@cropbox_file_path, 0, width: 150)
       assert png_size(png) == {150, 200}
@@ -916,7 +927,6 @@ defmodule PdfExtractorTest do
     """)
   end
 
-  # Width and height from the IHDR chunk that follows the 8 byte PNG signature.
   # Rounding errors show up only at some widths. Without care, 21, 63 and 84 come out one pixel too
   # wide on the fixtures, and 28, 49 and 56 one pixel too narrow.
   defp wrong_widths(render) do
@@ -927,6 +937,7 @@ defmodule PdfExtractorTest do
         do: {width, actual}
   end
 
+  # Width and height from the IHDR chunk that follows the 8 byte PNG signature.
   defp png_size(<<0x89, "PNG\r\n\x1a\n", _length::32, "IHDR", width::32, height::32, _::binary>>) do
     {width, height}
   end

@@ -20,6 +20,7 @@ defmodule PdfExtractor.PdfPlumber do
   @python_prelude """
   import pdfplumber
   import logging
+  import math
   import re
   from contextlib import contextmanager
   from io import BytesIO
@@ -139,13 +140,17 @@ defmodule PdfExtractor.PdfPlumber do
       if page.is_original:
           page = page.within_bbox(visible, strict=False)
       page.cropbox = visible
-      # The rendered page is rounded up to whole pixels and areas are cut from
-      # it rounding down. A scale just below the exact one, and areas just
-      # larger than asked, keep float errors from adding or losing a pixel.
+      # The rendered page is rounded up to whole pixels. A scale just below the
+      # exact one keeps float errors from adding a pixel.
       resolution = 72 * width / page.width * (1 - 1e-6)
       if page.bbox != visible:
+          # Areas are cut from the rendered page rounding down. The rounding up
+          # above makes the real scale a bit larger, so aim half a pixel past
+          # the width at that scale.
           x0, top, x1, bottom = page.bbox
-          page.bbox = (x0, top, x1 + (x1 - x0) * 2e-6, bottom + (bottom - top) * 2e-6)
+          visible_width = visible[2] - visible[0]
+          scale = math.ceil(visible_width * resolution / 72) / visible_width
+          page.bbox = (x0, top, x0 + (width + 0.5) / scale, bottom + (bottom - top) * 2e-6)
       return page, resolution
 
   def render_page(page, options):
