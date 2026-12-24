@@ -82,3 +82,20 @@ jobs:
 
       - name: 🔬 Run the tests
         run: mix test --warnings-as-errors --cover
+
+  bench:
+    name: Benchmarks (short run)
+    runs-on: ubuntu-24.04
+    env:
+      MIX_ENV: bench
+
+    steps:
+      - name: ☁️ Checkout repository
+        uses: actions/checkout@v7
+
+      # Without versions it reads .tool-versions, which holds the newest Elixir of the matrix.
+      - name: 💧 Set up Elixir
+        uses: marmelasoft/elixir-setup@v1
+
+      - name: 🏁 Check that every suite runs
+        run: mix bench --quick

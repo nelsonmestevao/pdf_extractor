@@ -1,0 +1,24 @@
+<%
+  import Benchee.Formatter.Markdown.Helpers, only: [scenarios: 2]
+  import Benchee.Formatter.Markdown.Templates
+
+  alias PdfExtractor.Bench.Report
+
+  comparison? = suite |> scenarios(input) |> length() > 1
+  graphs = Report.graphs_url(suite, input)
+%>
+<%= "### #{input}\n" %>
+
+
+<%= :scenarios |> render(suite: suite, input: input) |> Report.visible_table() %>
+<%= if comparison? do %>
+
+Compared with the fastest:
+
+<%= :comparisons |> render(suite: suite, input: input) |> Report.visible_table() %>
+<% end %>
+
+<iframe src="<%= graphs %>" title="Graphs for <%= input %>" loading="lazy" style="width: 100%; height: 960px; border: 1px solid #ccc; background: white"></iframe>
+
+[Open these graphs on their own page](<%= graphs %>)
+

@@ -90,8 +90,9 @@ defmodule PdfExtractor.MixProject do
       name: @name,
       source_ref: "v#{@version}",
       source_url: @source_url,
-      extras: ["README.md"] ++ guides() ++ ["CHANGELOG.md", "LICENSE"],
-      groups_for_extras: [Guides: ~r"^guides/[^/]+\.md$"]
+      extras: ["README.md"] ++ guides() ++ ["CHANGELOG.md", "LICENSE"] ++ benchmarks(),
+      groups_for_extras: [Guides: ~r"^guides/[^/]+\.md$", Benchmarks: ~r"^guides/benchmarks/"],
+      assets: %{"guides/benchmarks/html" => "benchmarks"}
     ]
   end
 
@@ -105,6 +106,15 @@ defmodule PdfExtractor.MixProject do
       "guides/errors-and-timeouts.md",
       "guides/deployment.md"
     ]
+  end
+
+  # `mix bench` writes one report per suite next to the overview.
+  defp benchmarks do
+    overview = "guides/benchmarks/overview.md"
+    reports = Enum.sort(Path.wildcard("guides/benchmarks/*.md") -- [overview])
+
+    [{overview, title: "Overview", filename: "benchmarks-overview"}] ++
+      Enum.map(reports, &{&1, filename: "benchmarks-" <> Path.basename(&1, ".md")})
   end
 
   defp dialyzer do

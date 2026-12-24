@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** Use the `:name` of a server as its child id, so servers with different names can run under one supervisor. Code that passes `PdfExtractor` to functions such as `Supervisor.terminate_child/2` for a server with a custom name must pass that name instead. The id of a server without a name is still `PdfExtractor`.
 - Add public types and specs to `PdfExtractor`, so Dialyzer can check calls to it. Areas accept floats, such as the edges of a table.
 - Rewrite the README and the function docs, and add guides for getting started, pages and areas, text and words, tables, rendering, errors and timeouts, and deployment.
+- Add benchmarks, run with `mix bench`, and publish their reports in the documentation.
 
 ## [0.11.0] - 2026-10-18
 

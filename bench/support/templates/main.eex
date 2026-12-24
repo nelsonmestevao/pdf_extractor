@@ -1,0 +1,23 @@
+<%!-- EEx keeps one line break after a tag. A value with a blank line after it brings its own. --%>
+<%
+  import Benchee.Formatter.Markdown.Templates
+
+  report = suite.configuration.assigns.report
+%>
+<%= "# #{title}\n" %>
+<%= String.trim(description) <> "\n" %>
+These numbers come from one machine at one point in time. The end of the page says
+[how they were measured](#how-this-was-measured), and the [overview](overview.md) explains how to
+read them. The [full HTML report](<%= report.url %>/index.html) has a page with more graphs for
+every scenario.
+
+## Results
+
+<%= render(:statistics, suite: suite) %>
+
+## How this was measured
+
+| | |
+| --- | --- |
+<%= for {label, value} <- report.facts do %>| <%= label %> | <%= value %> |
+<% end %>

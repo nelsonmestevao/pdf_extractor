@@ -6,7 +6,9 @@ defmodule PdfExtractor.Bench.Suite do
   implements this behaviour. The file name is the slug of the suite: it selects the suite on the
   command line (`mix bench --only <slug>`) and names its reports.
 
-  The runner starts a `PdfExtractor` server under its default name before any suite runs.
+  The runner starts a `PdfExtractor` server under its default name before any suite runs. For each
+  suite it calls `c:setup/0`, then `c:inputs/0` and `c:jobs/0`, and `c:teardown/0` at the end, even
+  when a job fails.
   """
 
   @typedoc "What a job receives: the value of the input it runs against."
@@ -39,7 +41,7 @@ defmodule PdfExtractor.Bench.Suite do
   @doc """
   Benchee options that override the defaults of the runner, such as `:time` or `:warmup`.
 
-  The runner ignores them in `--quick` mode.
+  In `--quick` mode the runner ignores `:time` and `:warmup` and applies the rest.
   """
   @callback options() :: keyword()
 
