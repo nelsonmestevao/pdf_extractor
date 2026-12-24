@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html>
+  <head>
+  <title>Scaling with the number of pages</title>
+  <meta charset="utf-8">
+  <meta http-equiv="content-type" content="text/html; charset=utf8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  
+    <link rel="stylesheet" type="text/css" href="../assets/stylesheets/benchee.css">
+    <link rel="stylesheet" type="text/css" href="../assets/fontello/css/fontello.css">
+  
+<style>
+  .embedded .header, .embedded h2, .embedded table, .embedded footer { display: none; }
+  .embedded article { border: none; margin: 0; padding: 0; }
+</style>
+<script>
+  if (window.self !== window.top) document.documentElement.classList.add("embedded");
+
+  // Make room for long scenario names, which the graphs cut off by default.
+  window.addEventListener("load", () => {
+    for (const graph of document.querySelectorAll(".js-plotly-plot")) {
+      Plotly.relayout(graph, { "xaxis.automargin": true });
+    }
+  });
+</script>
+</head>
+
+  <body>
+
+    <div class="header">
+      <h1>benchee report index</h1>
+      <span class="version-note">
+  <a href="javascript:toggleSystemDataInfo();" title="Click to toggle system info">System info</a>
+</span>
+
+    </div>
+
+    <article id="system-info" class="benchee-systeminfo" style="display: block;">
+  <h3>System info</h3>
+  <ul class="benchee-systeminfo-list">
+    <li>Elixir: 1.20.5</li>
+    <li>Erlang: 29.2</li>
+    <li>Operating system: Linux</li>
+    <li>Available memory: 23.47 GB</li>
+    <li>CPU Information: AMD Ryzen 5 3600X 6-Core Processor</li>
+    <li>Number of Available Cores: 8</li>
+  </ul>
+</article>
+
+
+    <article>
+      
+        <section>
+          
+  <span class="input-label">
+    1 full page (book)
+  </span>
+
+
+          <ul>
+            
+              <li><a href="index_1_full_page__book__comparison.html"> index_1_full_page__book__comparison.html </a></li>
+            
+              <li><a href="index_1_full_page__book__extract_text_3__one_call.html"> index_1_full_page__book__extract_text_3__one_call.html </a></li>
+            
+              <li><a href="index_1_full_page__book__extract_text_3__one_call_per_page.html"> index_1_full_page__book__extract_text_3__one_call_per_page.html </a></li>
+            
+              <li><a href="index_1_full_page__book__extract_words_3__one_call.html"> index_1_full_page__book__extract_words_3__one_call.html </a></li>
+            
+          </ul>
+        </section>
+
+      
+        <section>
+          
+  <span class="input-label">
+    10 full pages (book)
+  </span>
+
+
+          <ul>
+            
+              <li><a href="index_10_full_pages__book__comparison.html"> index_10_full_pages__book__comparison.html </a></li>
+            
+              <li><a href="index_10_full_pages__book__extract_text_3__one_call.html"> index_10_full_pages__book__extract_text_3__one_call.html </a></li>
+            
+              <li><a href="index_10_full_pages__book__extract_text_3__one_call_per_page.html"> index_10_full_pages__book__extract_text_3__one_call_per_page.html </a></li>
+            
+              <li><a href="index_10_full_pages__book__extract_words_3__one_call.html"> index_10_full_pages__book__extract_words_3__one_call.html </a></li>
+            
+          </ul>
+        </section>
+
+      
+        <section>
+          
+  <span class="input-label">
+    100 full pages (long copy)
+  </span>
+
+
+          <ul>
+            
+              <li><a href="index_100_full_pages__long_copy__comparison.html"> index_100_full_pages__long_copy__comparison.html </a></li>
+            
+              <li><a href="index_100_full_pages__long_copy__extract_text_3__one_call.html"> index_100_full_pages__long_copy__extract_text_3__one_call.html </a></li>
+            
+              <li><a href="index_100_full_pages__long_copy__extract_words_3__one_call.html"> index_100_full_pages__long_copy__extract_words_3__one_call.html </a></li>
+            
+              <li><a href="index_100_full_pages__long_copy__extract_text_3__one_call_per_page.html"> index_100_full_pages__long_copy__extract_text_3__one_call_per_page.html </a></li>
+            
+          </ul>
+        </section>
+
+      
+        <section>
+          
+  <span class="input-label">
+    2 full pages (book)
+  </span>
+
+
+          <ul>
+            
+              <li><a href="index_2_full_pages__book__comparison.html"> index_2_full_pages__book__comparison.html </a></li>
+            
+              <li><a href="index_2_full_pages__book__extract_text_3__one_call.html"> index_2_full_pages__book__extract_text_3__one_call.html </a></li>
+            
+              <li><a href="index_2_full_pages__book__extract_text_3__one_call_per_page.html"> index_2_full_pages__book__extract_text_3__one_call_per_page.html </a></li>
+            
+              <li><a href="index_2_full_pages__book__extract_words_3__one_call.html"> index_2_full_pages__book__extract_words_3__one_call.html </a></li>
+            
+          </ul>
+        </section>
+
+      
+        <section>
+          
+  <span class="input-label">
+    5 full pages (book)
+  </span>
+
+
+          <ul>
+            
+              <li><a href="index_5_full_pages__book__comparison.html"> index_5_full_pages__book__comparison.html </a></li>
+            
+              <li><a href="index_5_full_pages__book__extract_text_3__one_call.html"> index_5_full_pages__book__extract_text_3__one_call.html </a></li>
+            
+              <li><a href="index_5_full_pages__book__extract_text_3__one_call_per_page.html"> index_5_full_pages__book__extract_text_3__one_call_per_page.html </a></li>
+            
+              <li><a href="index_5_full_pages__book__extract_words_3__one_call.html"> index_5_full_pages__book__extract_words_3__one_call.html </a></li>
+            
+          </ul>
+        </section>
+
+      
+        <section>
+          
+  <span class="input-label">
+    50 full pages (long copy)
+  </span>
+
+
+          <ul>
+            
+              <li><a href="index_50_full_pages__long_copy__comparison.html"> index_50_full_pages__long_copy__comparison.html </a></li>
+            
+              <li><a href="index_50_full_pages__long_copy__extract_text_3__one_call.html"> index_50_full_pages__long_copy__extract_text_3__one_call.html </a></li>
+            
+              <li><a href="index_50_full_pages__long_copy__extract_words_3__one_call.html"> index_50_full_pages__long_copy__extract_words_3__one_call.html </a></li>
+            
+              <li><a href="index_50_full_pages__long_copy__extract_text_3__one_call_per_page.html"> index_50_full_pages__long_copy__extract_text_3__one_call_per_page.html </a></li>
+            
+          </ul>
+        </section>
+
+      
+        <section>
+          
+  <span class="input-label">
+    whole book (17 pages)
+  </span>
+
+
+          <ul>
+            
+              <li><a href="index_whole_book__17_pages__comparison.html"> index_whole_book__17_pages__comparison.html </a></li>
+            
+              <li><a href="index_whole_book__17_pages__extract_text_3__one_call.html"> index_whole_book__17_pages__extract_text_3__one_call.html </a></li>
+            
+              <li><a href="index_whole_book__17_pages__extract_text_3__one_call_per_page.html"> index_whole_book__17_pages__extract_text_3__one_call_per_page.html </a></li>
+            
+              <li><a href="index_whole_book__17_pages__extract_words_3__one_call.html"> index_whole_book__17_pages__extract_words_3__one_call.html </a></li>
+            
+          </ul>
+        </section>
+
+      
+
+    </article>
+
+    <footer>
+<p>Date: 2026-12-24 03:17 UTC<br>
+Commit: f7d59b7<br>
+Machine: AMD Ryzen 5 3600X 6-Core Processor, 8 cores, 23.47 GB memory<br>
+System: Linux 6.18.66<br>
+Elixir: 1.20.5 on Erlang/OTP 29.2<br>
+Python: 3.15.3<br>
+pdfplumber: 0.11.11<br>
+Mode: full<br>
+Run times: 1 s of warmup and 20 s of measurement per scenario, 8 min 4 s in total<br>
+Load: 7.36 at the start and 1.73 at the end (1-minute average)</p>
+<p>
+  The graphs draw at most 1000 samples per scenario, evenly spread over the run.
+  The table uses all of them.
+</p>
+
+      <a href="https://github.com/PragTob/benchee" target="blank">benchee version: 1.5.1 </a>
+<br/>
+<a href="https://github.com/PragTob/benchee_html" target="blank">benchee_html version: 1.0.1</a>
+
+
+    </footer>
+
+    
+  <script src="../assets/javascripts/plotly-2.27.0.min.js"></script>
+  <script src="../assets/javascripts/benchee.js"></script>
+
+
+  </body>
+</html>

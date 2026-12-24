@@ -8,36 +8,40 @@ which options to pass.
 
 <!-- findings: write this section by hand after a full run. The runner never changes it. -->
 
-The machine was busy during the first run. In the second run, the load ranged from 2 to 5
-on 8 cores. The figures below use the medians from the second run. Most medians varied by
-up to about 25% between runs. Some varied more. We count a difference only when the gap
-exceeded about 25% in both runs and the same choice was faster each time.
+We ran the suites three times. We report medians from the third run, the quietest overall.
+The load ranged from about 1.1 to 7.4 on 8 cores. We set aside the first run because the
+machine was busy. We count a difference only if the same choice took more than about 25%
+longer in both the second and third runs.
+Each report lists the commit we used, and we must check these findings again after each new run.
 
-- **[Plain text](text.md) took about 33 ms on the sparse invoice page and about 68 ms on the
+- **[Plain text](text.md) took about 27 ms on the sparse invoice page and about 62 ms on the
   dense book page.** Turning on `layout: true` or selecting one or four areas made no
   measurable difference. pdfplumber reads and lays out the whole page before it selects an area.
 - **[Words with fonts and tables with `:text`](structured.md) had the highest medians on dense
-  prose.** Both took about 120 ms, or about 1.8 times as long as plain text on that page.
-  Words without fonts took about 97 ms, or about 45% longer than plain text. The page had
-  no table, but `:text` treated the prose as one. The default `:lines` strategy found none.
+  prose.** Words without fonts took about 83 ms, about 31% longer than plain text on that
+  page. With fonts, the same job took about 120 ms, about 40% longer than without them.
+  The `:text` strategy took about 110 ms, or about 1.7 times as long as plain text. It
+  mistook the prose for a table. The default `:lines` strategy found none.
 - **[Doubling the page count from 50 to 100](scaling.md) roughly doubled the time.** Text
-  took about 53 to 55 ms per dense page and words took about 80 to 85 ms. At those rates,
-  the default 5-second `:timeout` would fit about 92 to 94 pages of text or about 59 to 63
-  pages of words. These estimates rest on very few samples. Leave room for slower pages
-  and time spent waiting for the server.
+  took about 56 ms per dense page and words took about 66 to 67 ms. At those rates, the
+  default 5-second `:timeout` would fit about 89 pages of text or about 75 pages of words.
+  The 100-page jobs gave us only 3 or 4 samples each. Leave room for slower pages and
+  time spent waiting for the server.
 - **[Ask for several pages in one call](scaling.md) on long files.** For 100 pages of text,
-  one call per page took about 45% longer than one call for all pages. On the book's 10 full
+  one call per page took about 41% longer than one call for all pages. On the book's 10 full
   pages, we found no measurable difference.
 - **[Rendering a PNG](render.md) took longer as the pixel count grew.** The book page took
-  about 33 ms at 800 pixels wide and about 110 ms at 1,600. At 800 pixels wide, the small
-  area took about 78 ms. The library scales the full page to give the area that width, then
-  crops it. At a fixed resolution of 150 pixels per inch, the area took about half as long
-  as the full page. Antialiasing made no measurable difference to the time.
+  about 35 ms at 800 pixels wide and about 97 ms at 1,600. At 800 pixels wide, the small
+  area took about 91 ms. The library scales the full page to give the area that width, then
+  crops it. At 150 pixels per inch, the area took about 40% as long as the full book page.
+  Antialiasing made no measurable difference to the time.
 - **[A file path and a binary](overhead.md) showed no measurable difference** in first-page
   text extraction, even on the 4 MB book. Each call copies the binary into Python. The test
   starts with the binary in memory.
-- **[Reading metadata](overhead.md) took about 0.83 to 5.6 ms** across the files. Going
-  through an idle `PdfExtractor` server added no measurable time.
+- **[Reading metadata](overhead.md) took about 0.72 to 5.9 ms** across the files. On the
+  1 KB PDF, the public call took about 0.23 ms longer than calling the internal module
+  directly. That gap includes option checks and the trip to the idle server and back.
+  On the other files, we found no measurable difference.
 - **[More callers or a pool of servers](concurrency.md) did not speed up text extraction.**
   Calling Python directly gave no measurable speedup either. All callers share one Python
   interpreter lock, so only one can run Python code at a time.
@@ -50,10 +54,10 @@ exceeded about 25% in both runs and the same choice was faster each time.
 <!-- suites:start (`mix bench` writes this list, do not edit it by hand) -->
 
 - [Concurrent callers](concurrency.md): Shows what happens when several processes extract text at the same time.
-- [Call overhead](overhead.md): Measures the fixed cost of a call, and what the way you pass the PDF adds to it.
+- [Call overhead](overhead.md): Times small calls and compares a file path with a binary.
 - [Rendering](render.md): Renders one page to a PNG image with `render_pages/3`.
 - [Scaling with the number of pages](scaling.md): Shows how the time grows with the number of pages, and whether to ask for many pages in one call or for one page per call.
-- [Kinds of extraction](structured.md): Compares what each kind of extraction costs on the same page:
+- [Kinds of extraction](structured.md): This suite compares the time it takes to extract text, words, tables and page info.
 - [Text extraction options](text.md): Shows what the options of `extract_text/3` cost.
 
 <!-- suites:end -->

@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html>
+  <head>
+  <title>Concurrent callers</title>
+  <meta charset="utf-8">
+  <meta http-equiv="content-type" content="text/html; charset=utf8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  
+    <link rel="stylesheet" type="text/css" href="../assets/stylesheets/benchee.css">
+    <link rel="stylesheet" type="text/css" href="../assets/fontello/css/fontello.css">
+  
+<style>
+  .embedded .header, .embedded h2, .embedded table, .embedded footer { display: none; }
+  .embedded article { border: none; margin: 0; padding: 0; }
+</style>
+<script>
+  if (window.self !== window.top) document.documentElement.classList.add("embedded");
+
+  // Make room for long scenario names, which the graphs cut off by default.
+  window.addEventListener("load", () => {
+    for (const graph of document.querySelectorAll(".js-plotly-plot")) {
+      Plotly.relayout(graph, { "xaxis.automargin": true });
+    }
+  });
+</script>
+</head>
+
+  <body>
+
+    <div class="header">
+      <h1>benchee report index</h1>
+      <span class="version-note">
+  <a href="javascript:toggleSystemDataInfo();" title="Click to toggle system info">System info</a>
+</span>
+
+    </div>
+
+    <article id="system-info" class="benchee-systeminfo" style="display: block;">
+  <h3>System info</h3>
+  <ul class="benchee-systeminfo-list">
+    <li>Elixir: 1.20.5</li>
+    <li>Erlang: 29.2</li>
+    <li>Operating system: Linux</li>
+    <li>Available memory: 23.47 GB</li>
+    <li>CPU Information: AMD Ryzen 5 3600X 6-Core Processor</li>
+    <li>Number of Available Cores: 8</li>
+  </ul>
+</article>
+
+
+    <article>
+      
+        <section>
+          
+  <span class="input-label">
+    1 caller
+  </span>
+
+
+          <ul>
+            
+              <li><a href="index_1_caller_comparison.html"> index_1_caller_comparison.html </a></li>
+            
+              <li><a href="index_1_caller_one_server.html"> index_1_caller_one_server.html </a></li>
+            
+              <li><a href="index_1_caller_one_server_per_caller.html"> index_1_caller_one_server_per_caller.html </a></li>
+            
+              <li><a href="index_1_caller_no_server.html"> index_1_caller_no_server.html </a></li>
+            
+          </ul>
+        </section>
+
+      
+        <section>
+          
+  <span class="input-label">
+    2 callers
+  </span>
+
+
+          <ul>
+            
+              <li><a href="index_2_callers_comparison.html"> index_2_callers_comparison.html </a></li>
+            
+              <li><a href="index_2_callers_one_server.html"> index_2_callers_one_server.html </a></li>
+            
+              <li><a href="index_2_callers_one_server_per_caller.html"> index_2_callers_one_server_per_caller.html </a></li>
+            
+              <li><a href="index_2_callers_no_server.html"> index_2_callers_no_server.html </a></li>
+            
+          </ul>
+        </section>
+
+      
+        <section>
+          
+  <span class="input-label">
+    4 callers
+  </span>
+
+
+          <ul>
+            
+              <li><a href="index_4_callers_comparison.html"> index_4_callers_comparison.html </a></li>
+            
+              <li><a href="index_4_callers_one_server.html"> index_4_callers_one_server.html </a></li>
+            
+              <li><a href="index_4_callers_one_server_per_caller.html"> index_4_callers_one_server_per_caller.html </a></li>
+            
+              <li><a href="index_4_callers_no_server.html"> index_4_callers_no_server.html </a></li>
+            
+          </ul>
+        </section>
+
+      
+        <section>
+          
+  <span class="input-label">
+    8 callers
+  </span>
+
+
+          <ul>
+            
+              <li><a href="index_8_callers_comparison.html"> index_8_callers_comparison.html </a></li>
+            
+              <li><a href="index_8_callers_one_server.html"> index_8_callers_one_server.html </a></li>
+            
+              <li><a href="index_8_callers_one_server_per_caller.html"> index_8_callers_one_server_per_caller.html </a></li>
+            
+              <li><a href="index_8_callers_no_server.html"> index_8_callers_no_server.html </a></li>
+            
+          </ul>
+        </section>
+
+      
+
+    </article>
+
+    <footer>
+<p>Date: 2026-12-24 03:17 UTC<br>
+Commit: f7d59b7<br>
+Machine: AMD Ryzen 5 3600X 6-Core Processor, 8 cores, 23.47 GB memory<br>
+System: Linux 6.18.66<br>
+Elixir: 1.20.5 on Erlang/OTP 29.2<br>
+Python: 3.15.3<br>
+pdfplumber: 0.11.11<br>
+Mode: full<br>
+Run times: 1 s of warmup and 10 s of measurement per scenario, 2 min 20 s in total<br>
+Load: 5.17 at the start and 4.77 at the end (1-minute average)</p>
+<p>
+  The graphs draw at most 1000 samples per scenario, evenly spread over the run.
+  The table uses all of them.
+</p>
+
+      <a href="https://github.com/PragTob/benchee" target="blank">benchee version: 1.5.1 </a>
+<br/>
+<a href="https://github.com/PragTob/benchee_html" target="blank">benchee_html version: 1.0.1</a>
+
+
+    </footer>
+
+    
+  <script src="../assets/javascripts/plotly-2.27.0.min.js"></script>
+  <script src="../assets/javascripts/benchee.js"></script>
+
+
+  </body>
+</html>

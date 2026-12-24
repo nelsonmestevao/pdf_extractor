@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html>
+  <head>
+  <title>Scaling with the number of pages</title>
+  <meta charset="utf-8">
+  <meta http-equiv="content-type" content="text/html; charset=utf8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  
+    <link rel="stylesheet" type="text/css" href="../assets/stylesheets/benchee.css">
+    <link rel="stylesheet" type="text/css" href="../assets/fontello/css/fontello.css">
+  
+<style>
+  .embedded .header, .embedded h2, .embedded table, .embedded footer { display: none; }
+  .embedded article { border: none; margin: 0; padding: 0; }
+</style>
+<script>
+  if (window.self !== window.top) document.documentElement.classList.add("embedded");
+
+  // Make room for long scenario names, which the graphs cut off by default.
+  window.addEventListener("load", () => {
+    for (const graph of document.querySelectorAll(".js-plotly-plot")) {
+      Plotly.relayout(graph, { "xaxis.automargin": true });
+    }
+  });
+</script>
+</head>
+
+  <body>
+
+    <div class="header">
+  <h1>benchee report</h1>
+  
+  <span class="input-label">
+    100 full pages (long copy)
+  </span>
+
+
+  <span class="version-note">
+  <a href="javascript:toggleSystemDataInfo();" title="Click to toggle system info">System info</a>
+</span>
+
+</div>
+
+
+    <article id="system-info" class="benchee-systeminfo" >
+  <h3>System info</h3>
+  <ul class="benchee-systeminfo-list">
+    <li>Elixir: 1.20.5</li>
+    <li>Erlang: 29.2</li>
+    <li>Operating system: Linux</li>
+    <li>Available memory: 23.47 GB</li>
+    <li>CPU Information: AMD Ryzen 5 3600X 6-Core Processor</li>
+    <li>Number of Available Cores: 8</li>
+  </ul>
+</article>
+
+
+    
+      <article>
+        <h2>
+          Run Time Comparison
+          <a href="https://github.com/PragTob/benchee_html/wiki/Chart-Types#comparison">
+            <i
+            class="benchee-help-icon icon-question-circle-o"
+            title="Comparisons of the different benchmarking jobs. For Iterations per Second higher is better, the black whiskers denote standard deviation. otherwise it is runtime so lower is better. The Box Plot shows a distribution of run times with the median and outliers."
+            ></i>
+          </a>
+        </h2>
+        <section>
+          <table>
+  <thead>
+    <tr>
+      <th class="text-left">Name</th>
+      
+        <th>Iterations per Second</th>
+      
+      <th>Average</th>
+      <th>Deviation</th>
+      <th>Median</th>
+      <th>Mode</th>
+      <th>Minimum</th>
+      <th>Maximum</th>
+      <th>Sample size</th>
+    </tr>
+  </thead>
+  <tbody>
+    
+      
+      <tr>
+        
+          <td class="text-left"><a href="index_100_full_pages__long_copy__extract_text_3__one_call.html">extract_text/3, one call</a></td>
+        
+        
+          <td>0.177</td>
+          <td>5.64 s</td>
+          <td>±3.01%</td>
+          <td>5.61 s</td>
+          <td>none</td>
+          <td>5.46 s</td>
+          <td>5.86 s</td>
+        
+        <td>4</td>
+      </tr>
+    
+      
+      <tr>
+        
+          <td class="text-left"><a href="index_100_full_pages__long_copy__extract_words_3__one_call.html">extract_words/3, one call</a></td>
+        
+        
+          <td>0.150</td>
+          <td>6.68 s</td>
+          <td>±1.04%</td>
+          <td>6.64 s</td>
+          <td>none</td>
+          <td>6.63 s</td>
+          <td>6.76 s</td>
+        
+        <td>3</td>
+      </tr>
+    
+      
+      <tr>
+        
+          <td class="text-left"><a href="index_100_full_pages__long_copy__extract_text_3__one_call_per_page.html">extract_text/3, one call per page</a></td>
+        
+        
+          <td>0.127</td>
+          <td>7.90 s</td>
+          <td>±0.23%</td>
+          <td>7.89 s</td>
+          <td>none</td>
+          <td>7.88 s</td>
+          <td>7.92 s</td>
+        
+        <td>3</td>
+      </tr>
+    
+  </tbody>
+</table>
+
+        </section>
+
+        <section class="benchee-plot-container">
+          <div id="ips-comparison" class="job-count-3 plot"></div>
+        </section>
+
+        <section class="benchee-plot-container">
+          <div id="run-time-box-plot" class="job-count-3 plot"></div>
+        </section>
+      </article>
+    
+
+    
+
+    <footer>
+<p>Date: 2026-12-24 03:17 UTC<br>
+Commit: f7d59b7<br>
+Machine: AMD Ryzen 5 3600X 6-Core Processor, 8 cores, 23.47 GB memory<br>
+System: Linux 6.18.66<br>
+Elixir: 1.20.5 on Erlang/OTP 29.2<br>
+Python: 3.15.3<br>
+pdfplumber: 0.11.11<br>
+Mode: full<br>
+Run times: 1 s of warmup and 20 s of measurement per scenario, 8 min 4 s in total<br>
+Load: 7.36 at the start and 1.73 at the end (1-minute average)</p>
+<p>
+  The graphs draw at most 1000 samples per scenario, evenly spread over the run.
+  The table uses all of them.
+</p>
+
+      <a href="https://github.com/PragTob/benchee" target="blank">benchee version: 1.5.1 </a>
+<br/>
+<a href="https://github.com/PragTob/benchee_html" target="blank">benchee_html version: 1.0.1</a>
+
+
+    </footer>
+
+    
+  <script src="../assets/javascripts/plotly-2.27.0.min.js"></script>
+  <script src="../assets/javascripts/benchee.js"></script>
+
+
+
+    <script>
+      var scenarios     = [{"name":"extract_text/3, one call","job_name":"extract_text/3, one call","input_name":"100 full pages (long copy)","run_time_data":{"statistics":{"maximum":5864139940,"mode":null,"average":5636803284.5,"median":5611400916.5,"percentiles":{"25":5489931007.0,"50":5611400916.5,"75":5809077930.0,"99":5864139940.0},"minimum":5460271365,"lower_outlier_bound":5011210622.5,"upper_outlier_bound":6287798314.5,"outliers":[],"sample_size":4,"std_dev":169555656.69703618,"ips":0.1774055168378477,"std_dev_ratio":0.030080108909118376,"relative_more":null,"absolute_difference":null,"relative_less":null,"std_dev_ips":0.0053363772675608925},"samples":[5460271365,5578909933,5643891900,5864139940]},"memory_usage_data":{"statistics":{"maximum":null,"mode":null,"average":null,"median":null,"percentiles":null,"minimum":null,"lower_outlier_bound":null,"upper_outlier_bound":null,"outliers":null,"sample_size":0,"std_dev":null,"ips":null,"std_dev_ratio":null,"relative_more":null,"absolute_difference":null,"relative_less":null,"std_dev_ips":null},"samples":[]},"tag":null},{"name":"extract_words/3, one call","job_name":"extract_words/3, one call","input_name":"100 full pages (long copy)","run_time_data":{"statistics":{"maximum":6758036833,"mode":null,"average":6677846479.666667,"median":6643697874.0,"percentiles":{"25":6631804732.0,"50":6643697874.0,"75":6758036833.0,"99":6758036833.0},"minimum":6631804732,"lower_outlier_bound":6442456580.5,"upper_outlier_bound":6947384984.5,"outliers":[],"sample_size":3,"std_dev":69701013.49658895,"ips":0.1497488753365166,"std_dev_ratio":0.01043764838092956,"relative_more":1.184686806089067,"absolute_difference":1041043195.166667,"relative_less":0.8441049523470578,"std_dev_ips":0.001563026106202215},"samples":[6643697874,6631804732,6758036833]},"memory_usage_data":{"statistics":{"maximum":null,"mode":null,"average":null,"median":null,"percentiles":null,"minimum":null,"lower_outlier_bound":null,"upper_outlier_bound":null,"outliers":null,"sample_size":0,"std_dev":null,"ips":null,"std_dev_ratio":null,"relative_more":null,"absolute_difference":null,"relative_less":null,"std_dev_ips":null},"samples":[]},"tag":null},{"name":"extract_text/3, one call per page","job_name":"extract_text/3, one call per page","input_name":"100 full pages (long copy)","run_time_data":{"statistics":{"maximum":7917681777,"mode":null,"average":7896793905.666667,"median":7889801267.0,"percentiles":{"25":7882898673.0,"50":7889801267.0,"75":7917681777.0,"99":7917681777.0},"minimum":7882898673,"lower_outlier_bound":7830724017.0,"upper_outlier_bound":7969856433.0,"outliers":[],"sample_size":3,"std_dev":18415722.29402435,"ips":0.12663367082208,"std_dev_ratio":0.002332050514932319,"relative_more":1.400934804196761,"absolute_difference":2259990621.166667,"relative_less":0.7138090916181923,"std_dev_ips":2.953161172484014e-4},"samples":[7889801267,7917681777,7882898673]},"memory_usage_data":{"statistics":{"maximum":null,"mode":null,"average":null,"median":null,"percentiles":null,"minimum":null,"lower_outlier_bound":null,"upper_outlier_bound":null,"outliers":null,"sample_size":0,"std_dev":null,"ips":null,"std_dev_ratio":null,"relative_more":null,"absolute_difference":null,"relative_less":null,"std_dev_ips":null},"samples":[]},"tag":null}];
+      var inputHeadline = " (100 full pages (long copy))";
+
+      
+        drawIpsComparisonChart(scenarios, inputHeadline);
+        drawRunTimeComparisonBoxPlot(scenarios, inputHeadline);
+      
+
+      
+    </script>
+  </body>
+</html>

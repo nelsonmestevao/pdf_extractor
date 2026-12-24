@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html>
+  <head>
+  <title>Rendering</title>
+  <meta charset="utf-8">
+  <meta http-equiv="content-type" content="text/html; charset=utf8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  
+    <link rel="stylesheet" type="text/css" href="../assets/stylesheets/benchee.css">
+    <link rel="stylesheet" type="text/css" href="../assets/fontello/css/fontello.css">
+  
+<style>
+  .embedded .header, .embedded h2, .embedded table, .embedded footer { display: none; }
+  .embedded article { border: none; margin: 0; padding: 0; }
+</style>
+<script>
+  if (window.self !== window.top) document.documentElement.classList.add("embedded");
+
+  // Make room for long scenario names, which the graphs cut off by default.
+  window.addEventListener("load", () => {
+    for (const graph of document.querySelectorAll(".js-plotly-plot")) {
+      Plotly.relayout(graph, { "xaxis.automargin": true });
+    }
+  });
+</script>
+</head>
+
+  <body>
+
+    <div class="header">
+  <h1>benchee report</h1>
+  
+  <span class="input-label">
+    invoice page (one table, 40 KB file)
+  </span>
+
+
+  <span class="version-note">
+  <a href="javascript:toggleSystemDataInfo();" title="Click to toggle system info">System info</a>
+</span>
+
+</div>
+
+
+    <article id="system-info" class="benchee-systeminfo" >
+  <h3>System info</h3>
+  <ul class="benchee-systeminfo-list">
+    <li>Elixir: 1.20.5</li>
+    <li>Erlang: 29.2</li>
+    <li>Operating system: Linux</li>
+    <li>Available memory: 23.47 GB</li>
+    <li>CPU Information: AMD Ryzen 5 3600X 6-Core Processor</li>
+    <li>Number of Available Cores: 8</li>
+  </ul>
+</article>
+
+
+    
+      <article>
+        <h2>
+          <a name="run_time" href="#run_time">page, width 400 Run Time</a>
+          <a href="https://github.com/PragTob/benchee_html/wiki/Chart-Types#individual">
+            <i
+              class="benchee-help-icon icon-question-circle-o"
+              title="Graphs showing the individual run time distribution for page, width 400.
+  Run Times Histogram shows the distribution of occurrences of specific run times in buckets.
+  Raw Run Times shows all individual recorded run times in the order they were recorded in."
+            ></i>
+          </a>
+        </h2>
+
+        <section>
+          <table>
+  <thead>
+    <tr>
+      <th class="text-left">Name</th>
+      
+        <th>Iterations per Second</th>
+      
+      <th>Average</th>
+      <th>Deviation</th>
+      <th>Median</th>
+      <th>Mode</th>
+      <th>Minimum</th>
+      <th>Maximum</th>
+      <th>Sample size</th>
+    </tr>
+  </thead>
+  <tbody>
+    
+      
+      <tr>
+        
+          <td class="text-left">page, width 400</td>
+        
+        
+          <td>99.94</td>
+          <td>10.01 ms</td>
+          <td>±14.92%</td>
+          <td>9.60 ms</td>
+          <td>none</td>
+          <td>7.73 ms</td>
+          <td>15.86 ms</td>
+        
+        <td>500</td>
+      </tr>
+    
+  </tbody>
+</table>
+
+        </section>
+
+        <section class="benchee-plot-container">
+          <div id="run-times-histogram" class="plot"></div>
+        </section>
+        <section class="benchee-plot-container">
+          <div id="raw-run-times" class="plot"></div>
+        </section>
+      </article>
+    
+
+    
+
+    <footer>
+<p>Date: 2026-12-24 03:17 UTC<br>
+Commit: f7d59b7<br>
+Machine: AMD Ryzen 5 3600X 6-Core Processor, 8 cores, 23.47 GB memory<br>
+System: Linux 6.18.66<br>
+Elixir: 1.20.5 on Erlang/OTP 29.2<br>
+Python: 3.15.3<br>
+pdfplumber: 0.11.11<br>
+Mode: full<br>
+Run times: 2 s of warmup and 5 s of measurement per scenario, 2 min 36 s in total<br>
+Load: 6.17 at the start and 7.36 at the end (1-minute average)</p>
+<p>
+  The graphs draw at most 1000 samples per scenario, evenly spread over the run.
+  The table uses all of them.
+</p>
+
+      <a href="https://github.com/PragTob/benchee" target="blank">benchee version: 1.5.1 </a>
+<br/>
+<a href="https://github.com/PragTob/benchee_html" target="blank">benchee_html version: 1.0.1</a>
+
+
+    </footer>
+
+    
+  <script src="../assets/javascripts/plotly-2.27.0.min.js"></script>
+  <script src="../assets/javascripts/benchee.js"></script>
+
+
+
+    <script>
+      var scenario = {"name":"page, width 400","job_name":"page, width 400","input_name":"invoice page (one table, 40 KB file)","run_time_data":{"statistics":{"maximum":15858831,"mode":null,"average":10005586.268,"median":9600797.5,"percentiles":{"25":8904241.25,"50":9600797.5,"75":10742198.25,"99":14483513.3},"minimum":7726276,"lower_outlier_bound":6147305.75,"upper_outlier_bound":13499133.75,"outliers":[],"sample_size":500,"std_dev":1492733.0256547623,"ips":99.94416850896718,"std_dev_ratio":0.14918996105494,"relative_more":1.6305452067239654,"absolute_difference":3869242.2851779135,"relative_less":0.6132917970481574,"std_dev_ips":14.910666607521176},"samples":[9159963,10195531,9165404,9360462,9796553,9725972,9321533,9063003,9825313,10603040,9040084,9492492,8226536,8347284,9477472,8134195,9356534,7949005,8192315,9778393,9411842,10019902,7978115,9178733,9725213,8742404,10336841,9095453,9065734,8966343,8209845,9933172,10203182,11187579,9308243,8812074,13656345,8875644,10358521,9698902,9998802,10530141,9802641,11779980,9147823,8477544,8712994,8642215,8384764,8651054,8194905,9264413,7959316,8105485,9446013,9343663,8550504,7726276,9891902,8536174,8327375,10337731,9045093,8840705,8610994,10116472,8343825,8371535,8478824,9843582,9256653,10046522,7966925,10641211,8389604,8308985,8315016,7938185,8087865,8741614,8929333,9397304,8103835,8006235,8736284,8323365,9411063,8913683,9175464,8865653,8142105,10525491,8911504,9228543,8583414,8192285,9530223,8380485,8472324,8888535,8063635,9918181,8148425,8025736,9061633,10448561,9332613,9221714,9439342,9315543,8915434,10204491,9090803,9635733,9752482,12621186,9491934,9926672,9761771,9930233,9061173,9776612,8426905,8535514,9104414,9184413,8517804,10525161,8618914,8960464,8417664,9034264,8144585,8267025,9480352,9570913,9521532,8487245,8882544,9614722,9609713,10293040,9738313,9499152,9027494,8085415,8581305,7973246,8147645,9135184,9040713,10846200,10245572,9148433,9925052,9105213,9774402,9424193,9229263,10281841,9132594,10989020,9193153,9242213,9956562,10008893,9228472,8508706,8893293,8474024,8234465,10609131,9082083,9389543,8780074,9180564,10293740,10088992,9652183,9476712,8798924,9833472,9902742,9535012,8756424,12080289,10058301,8305414,8234776,8477715,8589694,9731662,8085685,7959826,9096483,8827724,9410193,8901713,9347123,8857704,8304225,9172203,9550392,9166144,8945784,8847663,9760403,8896463,8681855,8797274,8763523,9561203,8449735,9412392,9637563,9598623,8559444,8711634,8916363,8812504,9232733,9692683,8606354,9383812,10239682,10315981,9736362,9560033,9857982,9404153,10901660,8857273,10853941,9116903,9666563,9667552,9992501,9829693,10131721,9301643,9362703,10169851,8446355,8594825,9016443,8076305,10791000,10301402,10557450,9399733,8818194,11682398,10541131,9016863,12217659,11390279,9409312,9074373,9815563,11600519,11628168,11060020,12236258,11538399,9876032,9174193,10229981,8903054,9193913,8622054,8582565,10814780,8919984,10302221,9565393,10701790,10611550,10478941,10906260,12241158,9698253,11204599,9138203,8511554,9234424,9778591,10702021,10400021,8640764,11348070,15858831,14445824,10891800,11266430,12133627,12383929,11066808,8365036,10844779,10703620,8839364,9691042,8450344,8765365,11566399,8688694,12473217,9134884,9374342,13939285,12448717,10822570,10231102,11283939,14243283,10539221,12398077,11796560,10875989,11403179,11458849,12636808,10420851,10281901,10979220,11123839,12792107,12851307,9886411,8473125,8447865,10319111,9883031,10410622,9004273,8667405,9026873,9386682,8801845,8794423,9284304,10423070,8771025,8751554,10585550,9716832,11391309,9839673,9712081,9502184,8839403,13630546,10806940,12468207,14130844,12418697,12108618,12964297,13844524,12047028,11368219,10865780,11617719,12963087,13291085,12272318,14390894,10037642,10993051,12217807,10372691,11457149,10742311,10624800,14065774,11311850,12327157,9840392,9783272,10104842,10106041,11561819,8674674,12169938,8849764,9448962,9942063,9553852,10329011,9197893,9569203,9526452,11046420,9239713,9942362,10585641,12773297,10054841,10852310,12180278,13012656,12706887,12176797,13326967,11693119,10023361,8741445,9127063,10996700,11643438,8661734,14483894,12742097,14172854,9585233,8811493,11512909,10230292,9805401,8777285,8896243,11458609,8764544,10653371,9673732,9400183,11766698,9468683,9430513,9204083,9602972,13034797,12338027,12642747,10995310,10389251,11416739,10988140,9591422,10403351,10657181,14612384,13185195,13820635,14875263,12390367,14196434,10991590,12515897,12807656,12517598,13483515,11617849,12377328,12467147,14586513,12326888,9827002,9363343,11683389,9353773,12845857,9181702,8956715,12367467,12562347,10947020,8578384,9175514,11756078,11986378,11830598,12240468,9917452,9733762,8859364,9224763,8682514,10741860,9519783,9153723,10084902,9260712,9383524,8843403,8659395,8851074,8907803,10581381,10255092,9904921,11667228,10206612,10812410,12156518,9240554,9333012,9216463,10292461,9781233]},"memory_usage_data":{"statistics":{"maximum":null,"mode":null,"average":null,"median":null,"percentiles":null,"minimum":null,"lower_outlier_bound":null,"upper_outlier_bound":null,"outliers":null,"sample_size":0,"std_dev":null,"ips":null,"std_dev_ratio":null,"relative_more":null,"absolute_difference":null,"relative_less":null,"std_dev_ips":null},"samples":[]},"tag":null};
+
+      var inputHeadline = " (invoice page (one table, 40 KB file))"
+
+      
+        drawRunTimeHistogram(scenario, inputHeadline);
+        drawRawRunTimeChart(scenario, inputHeadline);
+      
+
+      
+    </script>
+  </body>
+</html>
