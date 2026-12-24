@@ -368,7 +368,7 @@ defmodule PdfExtractorTest do
     # Hand-built. On page 0 each line is one case: a span over two glyphs, a
     # span around another tag, a span with a tag inside, an empty ActualText
     # and a span over two lines. Page 1 has a rotated span, page 2 a null
-    # ActualText.
+    # ActualText, page 3 a span over two lines that are 11 pt apart.
     @actual_text_spans_path "priv/fixtures/actual-text-spans.pdf"
 
     test "extract_text/3 reads an ActualText that covers several glyphs once" do
@@ -396,6 +396,10 @@ defmodule PdfExtractorTest do
 
     test "extract_text/3 keeps the text of the glyphs when the ActualText is null" do
       assert PdfExtractor.extract_text(@actual_text_spans_path, 2) == {:ok, %{2 => "kept"}}
+    end
+
+    test "extract_text/3 keeps the order of the words when a span covers two close lines" do
+      assert PdfExtractor.extract_text(@actual_text_spans_path, 3) == {:ok, %{3 => "This is wrapped\nup"}}
     end
 
     defp assert_box(word, left, right) do

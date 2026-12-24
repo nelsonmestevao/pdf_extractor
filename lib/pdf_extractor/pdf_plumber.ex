@@ -8,7 +8,7 @@ defmodule PdfExtractor.PdfPlumber do
   # text only as the ActualText of the marked content around them, which
   # pdfplumber ignores. Every page is laid out by pdfplumber's
   # PDFPageAggregatorWithMarkedContent, so a subclass takes its place. It
-  # keeps one character per span, with the ActualText and the width of all the
+  # keeps one character per span, with the ActualText and a box around all the
   # characters of the span on that line. Spans can be nested: the outer
   # ActualText wins. The interpreter outlives each snippet: the subclass is
   # installed only once.
@@ -57,12 +57,17 @@ defmodule PdfExtractor.PdfPlumber do
               return advance
 
           def widen(self, first, char):
-              # Only along the line: a span can go on in the next line.
+              # Only along the line: a span can go on in the next line. The boxes
+              # of close lines overlap a little, those of one line by over half.
               x0, y0, x1, y1 = first.bbox
-              if first.upright and char.y0 < y1 and char.y1 > y0:
-                  first.set_bbox((min(x0, char.x0), y0, max(x1, char.x1), y1))
-              elif not first.upright and char.x0 < x1 and char.x1 > x0:
-                  first.set_bbox((x0, min(y0, char.y0), x1, max(y1, char.y1)))
+              if first.upright:
+                  overlap = min(y1, char.y1) - max(y0, char.y0)
+                  if overlap > min(first.height, char.height) / 2:
+                      first.set_bbox((min(x0, char.x0), y0, max(x1, char.x1), y1))
+              else:
+                  overlap = min(x1, char.x1) - max(x0, char.x0)
+                  if overlap > min(first.width, char.width) / 2:
+                      first.set_bbox((x0, min(y0, char.y0), x1, max(y1, char.y1)))
 
       pdfplumber_page.ActualTextAggregator = ActualTextAggregator
       pdfplumber_page.PDFPageAggregatorWithMarkedContent = ActualTextAggregator
