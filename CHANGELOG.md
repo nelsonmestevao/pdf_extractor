@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Upgrade to Python 3.15, pdfplumber 0.11.11, uv 0.14.0 and Pythonx 0.4.12.
 - Update the development tools and test on Elixir 1.20.5 with Erlang/OTP 29.
 - Drop the Intel Mac Nix development shell. Apple Silicon and x86_64 Linux remain supported.
+- Fix words split by an ActualText that covers several glyphs, such as `offi  ce` for `office`, and read an ActualText around nested marked content
+- An area that cuts through the characters of an ActualText now returns none of its text. Before, it returned all of it when the first character was inside the area
+- Ignore an ActualText that is not a string, such as `null`, instead of returning an error
 
 ## [0.11.0] - 2026-10-18
 

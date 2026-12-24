@@ -7,9 +7,11 @@ defmodule PdfExtractor.PdfPlumber do
   # Some PDFs draw characters with glyphs that map to no text and give their
   # text only as the ActualText of the marked content around them, which
   # pdfplumber ignores. Every page is laid out by pdfplumber's
-  # PDFPageAggregatorWithMarkedContent, so a subclass that gives the first
-  # character of such a span its ActualText, and the others none, takes its
-  # place. The interpreter outlives each snippet: it is installed only once.
+  # PDFPageAggregatorWithMarkedContent, so a subclass takes its place. It
+  # keeps one character per span, with the ActualText and a box around all the
+  # characters of the span on that line, and the space after it if the span
+  # ends in one. Spans can be nested: the outer ActualText wins. The
+  # interpreter outlives each snippet: the subclass is installed only once.
   @python_prelude """
   import pdfplumber
   import logging
@@ -22,23 +24,56 @@ defmodule PdfExtractor.PdfPlumber do
 
   if not hasattr(pdfplumber_page, "ActualTextAggregator"):
       class ActualTextAggregator(pdfplumber_page.PDFPageAggregatorWithMarkedContent):
-          actual_text = None
+          def __init__(self, *args, **kwargs):
+              super().__init__(*args, **kwargs)
+              self.spans = []
 
           def begin_tag(self, tag, props=None):
               super().begin_tag(tag, props)
+              span = self.spans[-1] if self.spans else None
               text = props.get("ActualText") if isinstance(props, dict) else None
-              self.actual_text = decode_text(text) if isinstance(text, bytes) else text
+              if span is None and isinstance(text, bytes):
+                  span = {"text": decode_text(text), "char": None, "blank": None}
+              self.spans.append(span)
 
           def end_tag(self):
               super().end_tag()
-              self.actual_text = None
+              span = self.spans.pop() if self.spans else None
+              closed = span is not None and span not in self.spans
+              if closed and span["blank"] is not None:
+                  # A space after the word is not part of it, but ends it.
+                  span["char"]._text = span["text"].rstrip() or span["text"]
+                  self.cur_item._objs.append(span["blank"])
 
           def render_char(self, *args, **kwargs):
               advance = super().render_char(*args, **kwargs)
-              if self.actual_text is not None and self.cur_item._objs:
-                  self.cur_item._objs[-1]._text = self.actual_text
-                  self.actual_text = ""
+              span = self.spans[-1] if self.spans else None
+              if span is None:
+                  return advance
+              char = self.cur_item._objs[-1]
+              if span["char"] is None and span["text"]:
+                  char._text = span["text"]
+                  span["char"] = char
+              else:
+                  self.cur_item._objs.pop()
+                  if span["char"] is not None:
+                      span["blank"] = char if char._text.isspace() else None
+                      if span["blank"] is None:
+                          self.widen(span["char"], char)
               return advance
+
+          def widen(self, first, char):
+              # Only along the line: a span can go on in the next line. The boxes
+              # of close lines overlap a little, those of one line by over half.
+              x0, y0, x1, y1 = first.bbox
+              if first.upright:
+                  overlap = min(y1, char.y1) - max(y0, char.y0)
+                  if overlap > min(first.height, char.height) / 2:
+                      first.set_bbox((min(x0, char.x0), y0, max(x1, char.x1), y1))
+              else:
+                  overlap = min(x1, char.x1) - max(x0, char.x0)
+                  if overlap > min(first.width, char.width) / 2:
+                      first.set_bbox((x0, min(y0, char.y0), x1, max(y1, char.y1)))
 
       pdfplumber_page.ActualTextAggregator = ActualTextAggregator
       pdfplumber_page.PDFPageAggregatorWithMarkedContent = ActualTextAggregator

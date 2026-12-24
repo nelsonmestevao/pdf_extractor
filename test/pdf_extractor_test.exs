@@ -364,6 +364,65 @@ defmodule PdfExtractorTest do
       assert {:ok, %{0 => words}} = PdfExtractor.extract_words(@actual_text_path)
       assert Enum.map(words, & &1.text) == ["Total:", "42", "Paid"]
     end
+
+    # Hand-built. On page 0 each line is one case: a span over two glyphs, a
+    # span around another tag, a span with a tag inside, an empty ActualText
+    # and a span over two lines. Page 1 has a rotated span, page 2 a null
+    # ActualText, page 3 a span over two lines that are 11 pt apart.
+    # Page 4 has spans that end in a space: in the glyphs, in both the glyphs
+    # and the ActualText, and only in the ActualText.
+    @actual_text_spans_path "priv/fixtures/actual-text-spans.pdf"
+
+    test "extract_text/3 reads an ActualText that covers several glyphs once" do
+      assert PdfExtractor.extract_text(@actual_text_spans_path, 0) ==
+               {:ok, %{0 => "office\nhello outer\nhello inner\nPaid\nwrapped"}}
+    end
+
+    test "extract_words/3 gives such a word the box of all its glyphs on the line" do
+      assert {:ok, %{0 => words, 1 => [rotated]}} = PdfExtractor.extract_words(@actual_text_spans_path, [0, 1])
+
+      assert Enum.map(words, & &1.text) ==
+               ["office", "hello", "outer", "hello", "inner", "Paid", "wrapped"]
+
+      [office, outer_hello, _outer, inner_hello, _inner, paid, wrapped] = words
+      # The widths of "ofABce", "ABCDEF", "Paid" and "wrap-" in 12 pt Helvetica.
+      assert_box(office, 72.0, 110.688)
+      assert_box(outer_hello, 72.0, 120.672)
+      assert_box(inner_hello, 72.0, 120.672)
+      assert_box(paid, 72.0, 96.012)
+      assert_box(wrapped, 72.0, 102.0)
+
+      assert_in_delta rotated.bottom - rotated.top, 48.672, 0.001
+      assert_in_delta rotated.right - rotated.left, 12.0, 0.001
+    end
+
+    test "extract_text/3 keeps the text of the glyphs when the ActualText is null" do
+      assert PdfExtractor.extract_text(@actual_text_spans_path, 2) == {:ok, %{2 => "kept"}}
+    end
+
+    test "extract_text/3 keeps the order of the words when a span covers two close lines" do
+      assert PdfExtractor.extract_text(@actual_text_spans_path, 3) == {:ok, %{3 => "This is wrapped\nup"}}
+    end
+
+    test "extract_text/3 keeps the space at the end of a span" do
+      assert PdfExtractor.extract_text(@actual_text_spans_path, 4) ==
+               {:ok, %{4 => "hello world\nTotal 42\nPaid now"}}
+    end
+
+    test "extract_words/3 ends the word at the space glyph at the end of a span" do
+      assert {:ok, %{4 => [hello, world, total, number | _]}} = PdfExtractor.extract_words(@actual_text_spans_path, 4)
+
+      assert Enum.map([hello, world, total, number], & &1.text) == ["hello", "world", "Total", "42"]
+      # The space is 2.78 wide in 10 pt Helvetica.
+      assert_in_delta world.left - hello.right, 2.78, 0.001
+      assert_in_delta number.left - total.right, 2.78, 0.001
+    end
+
+    defp assert_box(word, left, right) do
+      assert_in_delta word.left, left, 0.001
+      assert_in_delta word.right, right, 0.001
+      assert_in_delta word.bottom - word.top, 12.0, 0.001
+    end
   end
 
   describe "extract_words_from_binary/3" do
