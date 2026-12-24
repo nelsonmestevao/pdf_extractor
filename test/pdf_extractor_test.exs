@@ -793,7 +793,7 @@ defmodule PdfExtractorTest do
     # These tests ask Python what it still holds instead of reading the memory of the
     # process, which changes with the allocator and the machine.
 
-    test "releases the binary when the call ends" do
+    test "leaves no binary in Python variables or open streams after the call" do
       # Bytes after the end of a PDF are ignored, so they can mark the copy of each call.
       pdf = File.read!(@test_file_path)
       area_off_page = %{0 => {5000, 5000, 6000, 6000}}

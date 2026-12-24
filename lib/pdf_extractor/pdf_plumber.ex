@@ -15,7 +15,8 @@ defmodule PdfExtractor.PdfPlumber do
   #
   # The globals of a snippet live on after it ends, until Python looks for
   # reference cycles. Snippets pop the PDF binary from them, and open_pdf closes
-  # the stream that holds it, so the bytes are freed when the call ends.
+  # the stream that holds it, so old PDFs do not pile up there. The server process
+  # still refers to the last ones until the BEAM collects its garbage.
   @python_prelude """
   import pdfplumber
   import logging
