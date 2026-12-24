@@ -12,10 +12,15 @@ defmodule PdfExtractor.PdfPlumber do
   # characters of the span on that line, and the space after it if the span
   # ends in one. Spans can be nested: the outer ActualText wins. The
   # interpreter outlives each snippet: the subclass is installed only once.
+  #
+  # The globals of a snippet live on after it ends, until Python looks for
+  # reference cycles. Snippets pop the PDF binary from them, and open_pdf closes
+  # the stream that holds it, so the bytes are freed when the call ends.
   @python_prelude """
   import pdfplumber
   import logging
   import re
+  from contextlib import contextmanager
   from io import BytesIO
   from pdfminer.utils import decode_text
   from pdfplumber import page as pdfplumber_page
@@ -78,11 +83,18 @@ defmodule PdfExtractor.PdfPlumber do
       pdfplumber_page.ActualTextAggregator = ActualTextAggregator
       pdfplumber_page.PDFPageAggregatorWithMarkedContent = ActualTextAggregator
 
+  @contextmanager
   def open_pdf(content, options):
       password = options.get("password")
       if password is not None:
           password = password.decode("utf-8")
-      return pdfplumber.open(content, password=password)
+      try:
+          with pdfplumber.open(content, password=password) as pdf:
+              yield pdf
+      finally:
+          # pdfplumber leaves streams it did not open to the caller.
+          if isinstance(content, BytesIO):
+              content.close()
 
   """
 
@@ -146,6 +158,8 @@ defmodule PdfExtractor.PdfPlumber do
               if page_number >= 0 and page_number < total_pages:
                   page = pdf.pages[page_number]
                   results[page_number] = extract_from_page(page, areas.get(page_number), extract, options)
+                  # The PDF keeps every page, and each page keeps its parsed objects.
+                  page.close()
       return results
   """
 
@@ -233,7 +247,7 @@ defmodule PdfExtractor.PdfPlumber do
     {page_numbers, areas} = normalize_pages(pages)
 
     extract(
-      "BytesIO(binary)",
+      "BytesIO(globals().pop('binary'))",
       %{"binary" => binary},
       page_numbers,
       areas,
@@ -257,7 +271,7 @@ defmodule PdfExtractor.PdfPlumber do
   def extract_words_from_binary(binary, pages, options) do
     {page_numbers, areas} = normalize_pages(pages)
 
-    "BytesIO(binary)"
+    "BytesIO(globals().pop('binary'))"
     |> extract(
       %{"binary" => binary},
       page_numbers,
@@ -283,7 +297,7 @@ defmodule PdfExtractor.PdfPlumber do
   def extract_tables_from_binary(binary, pages, options) do
     {page_numbers, areas} = normalize_pages(pages)
 
-    "BytesIO(binary)"
+    "BytesIO(globals().pop('binary'))"
     |> extract(
       %{"binary" => binary},
       page_numbers,
@@ -309,7 +323,7 @@ defmodule PdfExtractor.PdfPlumber do
   def extract_page_info_from_binary(binary, pages, options) when is_integer(pages) or is_list(pages) do
     {page_numbers, areas} = normalize_pages(pages)
 
-    "BytesIO(binary)"
+    "BytesIO(globals().pop('binary'))"
     |> extract(
       %{"binary" => binary},
       page_numbers,
@@ -340,7 +354,14 @@ defmodule PdfExtractor.PdfPlumber do
   def render_pages_from_binary(binary, pages, options) do
     {page_numbers, areas} = normalize_pages(pages)
 
-    extract("BytesIO(binary)", %{"binary" => binary}, page_numbers, areas, "render_page", options)
+    extract(
+      "BytesIO(globals().pop('binary'))",
+      %{"binary" => binary},
+      page_numbers,
+      areas,
+      "render_page",
+      options
+    )
   end
 
   defp normalize_pages(page_number) when is_integer(page_number), do: {[page_number], %{}}
@@ -420,7 +441,7 @@ defmodule PdfExtractor.PdfPlumber do
     """
     #{@python_prelude}#{@python_extract_metadata_code}
 
-    main(BytesIO(binary), options)
+    main(BytesIO(globals().pop('binary')), options)
     """
     |> Pythonx.eval(%{"binary" => binary, "options" => options})
     |> elem(0)
