@@ -41,7 +41,8 @@ defmodule PdfExtractor do
   - **Mixed**: `%{0 => {x0, y0, x1, y1}, 1 => [{x2, y2, x3, y3}, {x4, y4, x5, y5}]}`
   - **Empty map** `%{}`: Extract nothing, the result is `{:ok, %{}}`
 
-  An area that crosses the edge of the page is cut to the page. An area fully outside the page returns
+  An area can cross the edge of the page. Images are cut to the page. Text, words and tables include
+  everything inside the area, even what is drawn off the page. An area fully outside the page returns
   an error.
 
   ## Options

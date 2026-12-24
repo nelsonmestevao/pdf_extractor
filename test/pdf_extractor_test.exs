@@ -698,8 +698,7 @@ defmodule PdfExtractorTest do
       area = {page.left, page.top, page.right, page.bottom}
 
       assert PdfExtractor.extract_text(@offset_file_path, %{0 => area}) ==
-               {:ok, %{0 => "Top
-Bottom"}}
+               {:ok, %{0 => "Top\nBottom"}}
     end
 
     test "extracts the size of the requested pages" do
