@@ -76,6 +76,83 @@ This assumes the label exists and the amount ends the line. If
 `Enum.find/2` returns `nil`, skip the lookup. If another field follows the
 amount, use its left edge as a cutoff.
 
+## Search for text
+
+Use `PdfExtractor.search/4` when you know what the text says and want to
+know where it is. The pattern is plain text by default.
+
+```elixir
+{:ok, %{0 => [match]}} = PdfExtractor.search(file, "Elixir Company", 0)
+match
+# %{text: "Elixir Company", left: 48.0, top: 139.89225,
+#   right: 118.866375, bottom: 149.64225, groups: []}
+```
+
+Each match has the edges of the box around it, like a word. The search
+reads the same lines as `PdfExtractor.extract_text/3`, with one space
+between words, so a match can cover several words but not two lines.
+
+Pass `regex: true` to use a regular expression. The text of each group
+comes back in `:groups`.
+
+```elixir
+{:ok, %{0 => [date]}} =
+  PdfExtractor.search(file, ~S"Data: (\w+) (\d+), (\d+)", 0, regex: true)
+
+date.groups
+# ["Jun", "21", "2025"]
+```
+
+To get only the value after a label, wrap the value in a group and pass
+its number as `:main_group`. The match then has the text and the box of
+that group alone.
+
+```elixir
+{:ok, %{0 => [total]}} =
+  PdfExtractor.search(file, "(?m)^Total: (.+)$", 0, regex: true, main_group: 1)
+
+{total.text, total.left}
+# {"1 525,59 €", 522.0}
+```
+
+Python runs the pattern, so the syntax is the one of its
+[`re`](https://docs.python.org/3/library/re.html) module. `^` and `$`
+match the start and the end of the whole text. The `(?m)` at the start
+makes them match at each line. Pass `case_sensitive: false` to ignore
+the case of letters.
+
+Use the box as an [area](pages-and-areas.md) to check a match by eye.
+
+```elixir
+box = {total.left, total.top, total.right, total.bottom}
+{:ok, %{0 => png}} = PdfExtractor.render_pages(file, %{0 => box}, resolution: 144)
+File.write!("total.png", png)
+# :ok
+```
+
+## Read a page line by line
+
+Use `PdfExtractor.extract_text_lines/3` to get each line of text with
+its box. The lines are the same as in `PdfExtractor.extract_text/3`.
+
+```elixir
+{:ok, %{0 => lines}} = PdfExtractor.extract_text_lines(file, 0)
+Enum.find(lines, &String.starts_with?(&1.text, "Total:"))
+# %{text: "Total: 1 525,59 €", left: 438.0, top: 346.89225,
+#   right: 567.98746875, bottom: 356.64225}
+```
+
+The boxes let you split a page into columns. On this invoice, the lines
+that end before the middle of the page form the address block.
+
+```elixir
+lines |> Enum.filter(&(&1.right < 300)) |> Enum.map(& &1.text)
+# ["Projeto de lei para:", "Elixir Company"]
+```
+
+Pass `layout: true` to keep the gaps between columns inside each line.
+The spaces at both ends are removed unless you also pass `strip: false`.
+
 ## Find headings by font
 
 Pass `font: true` to add `:font_name` and `:font_size` to each word.

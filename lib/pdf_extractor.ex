@@ -39,6 +39,10 @@ defmodule PdfExtractor do
   @option_types Map.new(
                   [
                     layout: :boolean,
+                    strip: :boolean,
+                    regex: :boolean,
+                    case_sensitive: :boolean,
+                    main_group: :count,
                     font: :boolean,
                     cells: :boolean,
                     antialias: :boolean,
@@ -79,6 +83,29 @@ defmodule PdfExtractor do
           required(:bottom) => float(),
           optional(:font_name) => String.t(),
           optional(:font_size) => float()
+        }
+
+  @typedoc """
+  A match of `search/4`: the text that matched and the edges of the box around it in PDF points.
+  `:groups` has the text of each group of a regular expression, or `nil` for a group that matched
+  nothing.
+  """
+  @type match :: %{
+          text: String.t(),
+          left: float(),
+          right: float(),
+          top: float(),
+          bottom: float(),
+          groups: [String.t() | nil]
+        }
+
+  @typedoc "A line of text and the edges of the box around it in PDF points."
+  @type text_line :: %{
+          text: String.t(),
+          left: float(),
+          right: float(),
+          top: float(),
+          bottom: float()
         }
 
   @typedoc """
@@ -142,6 +169,16 @@ defmodule PdfExtractor do
 
   @typedoc "An option of `extract_text/3` and `extract_text_from_binary/3`."
   @type text_option :: option() | {:layout, boolean()}
+
+  @typedoc "An option of `search/4` and `search_from_binary/4`."
+  @type search_option ::
+          option()
+          | {:regex, boolean()}
+          | {:case_sensitive, boolean()}
+          | {:main_group, non_neg_integer()}
+
+  @typedoc "An option of `extract_text_lines/3` and `extract_text_lines_from_binary/3`."
+  @type text_line_option :: option() | {:layout, boolean()} | {:strip, boolean()}
 
   @typedoc "An option of `extract_words/3` and `extract_words_from_binary/3`."
   @type word_option :: option() | {:font, boolean()}
@@ -456,6 +493,202 @@ defmodule PdfExtractor do
       [binary, pages, %{layout: layout, password: password}],
       timeout
     )
+  end
+
+  @doc ~S"""
+  Finds text in a PDF file and returns `{:ok, by_page}`.
+
+  Each page number maps to a list of matches, in reading order. A list of
+  areas gives one list per area. A page or area with no match gives `[]`.
+
+  Each match is a map with the `:text` that matched and the edges of the
+  box around it in PDF points (`:left`, `:top`, `:right` and `:bottom`).
+  Pass the box as an area to render the match or to read what is near it.
+
+  The search runs on the text that `extract_text/3` returns, line by line,
+  with one space between words. A match cannot span two lines. Empty
+  matches and matches of only spaces are left out.
+
+  ## Patterns
+
+  The pattern is a string. By default it is plain text, so `"(0%)"` finds
+  exactly those characters.
+
+  - `:regex` reads the pattern as a regular expression when `true`. It
+    defaults to `false`. The syntax is the one of Python's
+    [`re`](https://docs.python.org/3/library/re.html) module, which is
+    close to the one of `Regex` but not the same. A named group, for
+    example, is `(?P<name>...)`. `^` and `$` match the start and the end
+    of the whole text. Start the pattern with `(?m)` to match them at
+    each line.
+  - `:case_sensitive` ignores the case of letters when `false`. It defaults
+    to `true`.
+  - `:main_group` picks the group whose text and box each match gets. It
+    takes an integer of zero or more and defaults to `0`, the whole match.
+    Use it to find a label and get only the value after it.
+
+  With `regex: true`, each match also has the text of every group in
+  `:groups`, in order. A group that took no part in the match gives `nil`.
+  Without groups, `:groups` is `[]`.
+
+  A pattern that is not a string, or an invalid option, raises
+  `ArgumentError`. A pattern that is not a valid regular expression, or a
+  `:main_group` the pattern does not have, gives
+  `{:error, %Pythonx.Error{}}`. A slow regular expression keeps the server
+  busy until it ends, even after the call times out.
+
+  See `extract_text/3` for pages, areas, shared options and errors.
+
+  ## Examples
+
+    Find a word on a page.
+
+      iex> PdfExtractor.search("priv/fixtures/fatura.pdf", "Quantia", 0)
+      {:ok,
+       %{
+         0 => [
+           %{
+             text: "Quantia",
+             left: 534.0,
+             top: 196.14225,
+             right: 568.0695,
+             bottom: 205.89225,
+             groups: []
+           }
+         ]
+       }}
+
+    Find a label and get the value after it.
+
+      iex> {:ok, %{0 => [total]}} =
+      ...>   PdfExtractor.search("priv/fixtures/fatura.pdf", "(?m)^Total: (.+)$", 0,
+      ...>     regex: true,
+      ...>     main_group: 1
+      ...>   )
+      ...>
+      ...> total.text
+      "1 525,59 €"
+
+    Count the matches on every page, ignoring case.
+
+      iex> {:ok, pages} =
+      ...>   PdfExtractor.search("priv/fixtures/fatura.pdf", "total", [], case_sensitive: false)
+      ...>
+      ...> Map.new(pages, fn {page, matches} -> {page, length(matches)} end)
+      %{0 => 2, 1 => 0}
+
+  """
+  @spec search(file_path :: String.t(), pattern :: String.t(), pages(), [search_option()]) ::
+          result([match()])
+  def search(file_path, pattern, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_search_opts!(pattern, opts)
+    call(name, :search, [file_path, pages, search_options(pattern, opts)], timeout)
+  end
+
+  @doc """
+  Finds text in PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with a list of matches per page or one list per
+  area. Returns `{:error, exception}` if the server cannot read the binary
+  or run the search.
+
+  See `search/4` for the matches, patterns and options, and `extract_text/3`
+  for pages, areas, shared options and errors.
+
+  ## Examples
+
+      iex> content = File.read!("priv/fixtures/fatura.pdf")
+      ...> {:ok, %{0 => [match]}} = PdfExtractor.search_from_binary(content, "FATURA", 0)
+      ...> {match.left, match.top}
+      {464.25, 27.770250000000033}
+
+  """
+  @spec search_from_binary(binary(), pattern :: String.t(), pages(), [search_option()]) ::
+          result([match()])
+  def search_from_binary(binary, pattern, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_search_opts!(pattern, opts)
+    call(name, :search_from_binary, [binary, pages, search_options(pattern, opts)], timeout)
+  end
+
+  @doc """
+  Reads lines of text and their positions from a PDF file and returns `{:ok, by_page}`.
+
+  Each page number maps to a list of lines from top to bottom. A list of
+  areas gives one list per area. A page or area with no text gives `[]`.
+
+  Each line is a map with its `:text` and the edges of the box around it
+  in PDF points (`:left`, `:top`, `:right` and `:bottom`). The lines are
+  the same as in the string that `extract_text/3` returns.
+
+  ## Line options
+
+  - `:layout` adds spaces that keep columns aligned when `true`, as in
+    `extract_text/3`. It defaults to `false`.
+  - `:strip` removes the spaces at the start and end of each line when
+    `true`. It defaults to `true` and only matters with `layout: true`.
+
+  Returns `{:error, exception}` if the server cannot read the file or
+  process the selection. A non-boolean `:layout` or `:strip` raises
+  `ArgumentError`. See `extract_text/3` for pages, areas, shared options
+  and errors.
+
+  ## Examples
+
+    Read the lines of an area.
+
+      iex> PdfExtractor.extract_text_lines("priv/fixtures/fatura.pdf", %{0 => {0, 215, 612, 235}})
+      {:ok,
+       %{
+         0 => [
+           %{
+             text: "Trabalho 1 1 500,00 € 1 500,00 €",
+             left: 44.25,
+             top: 221.64225,
+             right: 567.98746875,
+             bottom: 231.39225
+           }
+         ]
+       }}
+
+    Find the line that sits lowest on a page.
+
+      iex> {:ok, %{0 => lines}} = PdfExtractor.extract_text_lines("priv/fixtures/fatura.pdf", 0)
+      ...> Enum.max_by(lines, & &1.bottom).text
+      "Total: 1 525,59 €"
+
+  """
+  @spec extract_text_lines(file_path :: String.t(), pages(), [text_line_option()]) ::
+          result([text_line()])
+  def extract_text_lines(file_path, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, layout: false, strip: true)
+    options = Map.take(opts, [:layout, :strip, :password])
+    call(name, :extract_text_lines, [file_path, pages, options], timeout)
+  end
+
+  @doc """
+  Reads lines of text and their positions from PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with a list of line maps per page or one list
+  per area. Returns `{:error, exception}` if the server cannot read the
+  binary or process the selection.
+
+  See `extract_text_lines/3` for the line fields and options, and
+  `extract_text/3` for pages, areas, shared options and errors.
+
+  ## Examples
+
+      iex> content = File.read!("priv/fixtures/fatura.pdf")
+      ...> {:ok, %{0 => lines}} = PdfExtractor.extract_text_lines_from_binary(content, 0)
+      ...> lines |> Enum.take(2) |> Enum.map(& &1.text)
+      ["Text Example Bill FATURA", "# 2025010002"]
+
+  """
+  @spec extract_text_lines_from_binary(binary(), pages(), [text_line_option()]) ::
+          result([text_line()])
+  def extract_text_lines_from_binary(binary, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, layout: false, strip: true)
+    options = Map.take(opts, [:layout, :strip, :password])
+    call(name, :extract_text_lines_from_binary, [binary, pages, options], timeout)
   end
 
   @doc """
@@ -1111,6 +1344,20 @@ defmodule PdfExtractor do
   defp describe_type(:distance), do: "a number of zero or more"
   defp describe_type(:numbers), do: "a list of numbers"
   defp describe_type({:one_of, values}), do: "one of #{inspect(values)}"
+
+  defp validate_search_opts!(pattern, opts) do
+    if not (is_binary(pattern) and String.valid?(pattern)) do
+      raise ArgumentError, "expected the pattern to be a string"
+    end
+
+    validate_opts!(opts, regex: false, case_sensitive: true, main_group: 0)
+  end
+
+  defp search_options(pattern, opts) do
+    opts
+    |> Map.take([:regex, :case_sensitive, :main_group, :password])
+    |> Map.put(:pattern, pattern)
+  end
 
   defp validate_table_opts!(opts) do
     opts = validate_opts!(opts, @table_defaults)
