@@ -30,6 +30,7 @@ defmodule PdfExtractorTest do
     stop_supervised!(PdfExtractor)
 
     assert {:ok, new_pid} = PdfExtractor.start_link([])
+    stop_on_exit(new_pid)
     assert is_pid(new_pid)
     assert new_pid != pid
   end
@@ -49,7 +50,8 @@ defmodule PdfExtractorTest do
     stop_supervised!(PdfExtractor)
 
     children = [PdfExtractor, {PdfExtractor, name: :second_pdf}]
-    {:ok, supervisor} = Supervisor.start_link(children, strategy: :one_for_one)
+    start = {Supervisor, :start_link, [children, [strategy: :one_for_one]]}
+    supervisor = start_supervised!(%{id: :supervisor, start: start, type: :supervisor})
 
     ids = for {id, _pid, _type, _modules} <- Supervisor.which_children(supervisor), do: id
     assert Enum.sort(ids) == [PdfExtractor, :second_pdf]
@@ -626,6 +628,192 @@ defmodule PdfExtractorTest do
       assert first_row == [nil, nil, "devedor:", "", "1 52", "5,59 €"]
     end
 
+    @items_rows [
+      ["Item", "Quantidade", "Avaliar", "Quantia"],
+      ["Trabalho", "1", "1 500,00 €", "1 500,00 €"],
+      ["Mais trabalho", "1", "25,59 €", "25,59 €"]
+    ]
+    @column_lines [29.25, 357.75, 432.75, 507.75, 582.75]
+    @row_lines [190.5, 211.5, 235, 252]
+    @items_area %{0 => {0, 180, 612, 260}}
+
+    test "builds the table from explicit lines" do
+      assert PdfExtractor.extract_tables(@test_file_path, 0,
+               vertical_strategy: :explicit,
+               horizontal_strategy: :explicit,
+               explicit_vertical_lines: @column_lines,
+               explicit_horizontal_lines: @row_lines
+             ) ==
+               {:ok, %{0 => [%{rows: @items_rows, left: 29.25, top: 190.5, right: 582.75, bottom: 252.0}]}}
+    end
+
+    test "adds explicit lines to the ones another strategy finds" do
+      assert {:ok, %{0 => [_balance, table]}} =
+               PdfExtractor.extract_tables(@test_file_path, 0,
+                 explicit_vertical_lines: [29.25, 582.75],
+                 explicit_horizontal_lines: [235, 252]
+               )
+
+      assert table.rows == [
+               ["Item", "Quantidade", "Avaliar", "Quantia"],
+               ["Trabalho 1 1 500,00 € 1 500,00 €", nil, nil, nil],
+               ["Mais trabalho 1 25,59 € 25,59 €", nil, nil, nil]
+             ]
+    end
+
+    test "raises when an explicit strategy has fewer than two lines" do
+      message = ~r/expected :explicit_vertical_lines to have two or more positions/
+
+      assert_raise ArgumentError, message, fn ->
+        PdfExtractor.extract_tables(@test_file_path, 0, vertical_strategy: :explicit)
+      end
+
+      assert_raise ArgumentError, message, fn ->
+        PdfExtractor.extract_tables(@test_file_path, 0,
+          vertical_strategy: :explicit,
+          explicit_vertical_lines: [100]
+        )
+      end
+
+      assert_raise ArgumentError, ~r/expected :explicit_horizontal_lines to have two or more/, fn ->
+        PdfExtractor.extract_tables(@test_file_path, 0, horizontal_strategy: :explicit)
+      end
+    end
+
+    test "raises for explicit lines that are not a list of numbers" do
+      for lines <- [100, ["100", "200"], {100, 200}] do
+        assert_raise ArgumentError, ~r/expected :explicit_vertical_lines to be a list of numbers, got:/, fn ->
+          PdfExtractor.extract_tables(@test_file_path, 0, explicit_vertical_lines: lines)
+        end
+      end
+    end
+
+    test "tolerances and minimum lengths change the tables found from lines" do
+      middle = [%{rows: [["Quantidade", "Avaliar"]], left: 357.75, top: 190.5, right: 507.75, bottom: 211.5}]
+
+      for {opts, tables} <- [
+            {[edge_min_length: 30], []},
+            {[edge_min_length_prefilter: 30], []},
+            {[snap_tolerance: 30], []},
+            {[snap_x_tolerance: 80], []},
+            {[snap_y_tolerance: 30], []},
+            {[snap_tolerance: 0], [@header_table]},
+            {[join_tolerance: 0, join_x_tolerance: 0.5, join_y_tolerance: 0], [@header_table]},
+            {[intersection_tolerance: 0], middle},
+            {[intersection_x_tolerance: 0], middle},
+            {[intersection_y_tolerance: 0], middle}
+          ] do
+        assert {opts, PdfExtractor.extract_tables(@test_file_path, 0, opts)} == {opts, {:ok, %{0 => tables}}}
+      end
+    end
+
+    test "word counts and text tolerances change the tables found from text" do
+      strategies = [vertical_strategy: :text, horizontal_strategy: :text]
+
+      rows = fn opts ->
+        assert {:ok, %{0 => tables}} = PdfExtractor.extract_tables(@test_file_path, @items_area, strategies ++ opts)
+        Enum.map(tables, & &1.rows)
+      end
+
+      assert [[["Item", "Quantidade", "Avaliar", "Quantia"] | _]] = rows.([])
+      assert rows.(min_words_vertical: 4) == []
+      assert [[["Item", "Quantidade", "", "Avaliar", "", "Quantia"] | _]] = rows.(min_words_vertical: 1)
+      assert [[["Trabalho" | _], _, ["Mais trabalho" | _]]] = rows.(min_words_horizontal: 5)
+      assert [[["I t e m" | _] | _]] = rows.(text_x_tolerance: 0)
+      assert rows.(text_y_tolerance: 20) == []
+    end
+
+    test "the default value of every setting gives the default result" do
+      defaults = [
+        vertical_strategy: :lines,
+        horizontal_strategy: :lines,
+        explicit_vertical_lines: [],
+        explicit_horizontal_lines: [],
+        snap_tolerance: 3,
+        snap_x_tolerance: 3,
+        snap_y_tolerance: 3,
+        join_tolerance: 3,
+        join_x_tolerance: 3,
+        join_y_tolerance: 3,
+        edge_min_length: 3,
+        edge_min_length_prefilter: 1,
+        min_words_vertical: 3,
+        min_words_horizontal: 1,
+        intersection_tolerance: 3,
+        intersection_x_tolerance: 3,
+        intersection_y_tolerance: 3,
+        text_x_tolerance: 3,
+        text_y_tolerance: 3,
+        cells: false
+      ]
+
+      assert PdfExtractor.extract_tables(@test_file_path, 0, defaults) == {:ok, %{0 => [@header_table]}}
+
+      unset =
+        Enum.map(defaults -- [vertical_strategy: :lines, horizontal_strategy: :lines, cells: false], fn {key, _} ->
+          {key, nil}
+        end)
+
+      assert PdfExtractor.extract_tables(@test_file_path, 0, unset) == {:ok, %{0 => [@header_table]}}
+    end
+
+    test "raises for a setting that is not a number or is negative" do
+      for key <- [:snap_tolerance, :join_y_tolerance, :edge_min_length, :intersection_x_tolerance, :text_x_tolerance],
+          value <- [-1, "3", true] do
+        assert_raise ArgumentError, ~r/expected #{inspect(key)} to be a number of zero or more, got:/, fn ->
+          PdfExtractor.extract_tables(@test_file_path, 0, [{key, value}])
+        end
+      end
+
+      for key <- [:min_words_vertical, :min_words_horizontal], value <- [-1, 1.5, "3"] do
+        assert_raise ArgumentError, ~r/expected #{inspect(key)} to be an integer of zero or more, got:/, fn ->
+          PdfExtractor.extract_tables(@test_file_path, 0, [{key, value}])
+        end
+      end
+    end
+
+    test "returns the box of each cell with cells: true" do
+      assert PdfExtractor.extract_tables(@test_file_path, 0, cells: true) ==
+               {:ok,
+                %{
+                  0 => [
+                    Map.put(@header_table, :cells, [
+                      [
+                        {29.25, 190.5, 357.75, 211.5},
+                        {357.75, 190.5, 432.75, 211.5},
+                        {432.75, 190.5, 507.75, 211.5},
+                        {507.75, 190.5, 582.75, 211.5}
+                      ]
+                    ])
+                  ]
+                }}
+    end
+
+    test "the box of a cell is nil where the row has no cell, and floats for integer lines" do
+      assert {:ok, %{0 => [_balance, table]}} =
+               PdfExtractor.extract_tables(@test_file_path, 0,
+                 explicit_vertical_lines: [29.25, 582.75],
+                 explicit_horizontal_lines: [235, 252],
+                 cells: true
+               )
+
+      assert Enum.at(table.cells, 2) == [{29.25, 235.0, 582.75, 252.0}, nil, nil, nil]
+      assert length(table.cells) == length(table.rows)
+    end
+
+    test "the box of a cell works as an area" do
+      assert {:ok, %{0 => [%{cells: [[_item, quantity | _]]}]}} =
+               PdfExtractor.extract_tables(@test_file_path, 0, cells: true)
+
+      assert PdfExtractor.extract_text(@test_file_path, %{0 => quantity}) == {:ok, %{0 => "Quantidade"}}
+    end
+
+    test "raises when :cells is not a boolean" do
+      assert_raise ArgumentError, ~r/expected :cells to be a boolean, got: 1/, fn ->
+        PdfExtractor.extract_tables(@test_file_path, 0, cells: 1)
+      end
+    end
+
     test "raises for an unknown strategy" do
       assert_raise ArgumentError, ~r/expected :vertical_strategy to be one of/, fn ->
         PdfExtractor.extract_tables(@test_file_path, [], vertical_strategy: :magic)
@@ -654,6 +842,22 @@ defmodule PdfExtractorTest do
   describe "extract_tables_from_binary/3" do
     setup do
       [test_file_binary_content: File.read!(@test_file_path)]
+    end
+
+    test "takes the same settings as the file version", %{test_file_binary_content: content} do
+      opts = [
+        vertical_strategy: :explicit,
+        horizontal_strategy: :explicit,
+        explicit_vertical_lines: [29.25, 357.75, 582.75],
+        explicit_horizontal_lines: [190.5, 211.5],
+        snap_tolerance: 1,
+        cells: true
+      ]
+
+      assert {:ok, %{0 => [table]}} = PdfExtractor.extract_tables_from_binary(content, 0, opts)
+      assert table.rows == [["Item", "Quantidade Avaliar Quantia"]]
+      assert table.cells == [[{29.25, 190.5, 357.75, 211.5}, {357.75, 190.5, 582.75, 211.5}]]
+      assert PdfExtractor.extract_tables(@test_file_path, 0, opts) == {:ok, %{0 => [table]}}
     end
 
     test "extracts the same tables as the file based function", %{
@@ -1227,6 +1431,16 @@ defmodule PdfExtractorTest do
 
       assert {:noreply, []} = PdfExtractor.handle_call(request, {self(), make_ref()}, [])
     end
+  end
+
+  # A server linked to the test dies with it, but a moment later. Without this, the next test can
+  # start while the name is still taken.
+  defp stop_on_exit(pid) do
+    on_exit(fn ->
+      monitor = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^monitor, _, _, _}
+    end)
   end
 
   # Sends a message to the test for each call the server makes to the Python bridge.
