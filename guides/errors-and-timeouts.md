@@ -136,13 +136,19 @@ catch
 end
 # {:timeout,
 #  {GenServer, :call,
-#   [PdfExtractor, {:extract_text, ["priv/fixtures/actual-text.pdf", 0,
-#     %{password: nil, layout: false}]}, 0]}}
+#   [PdfExtractor, {:extract_text, ["priv/fixtures/actual-text.pdf", 0, options],
+#     deadline}, 0]}}
 ```
 
-The request can still run after the caller stops waiting. A retry can
-queue the same work twice. Avoid logging the full exit reason. It can
-include the password or the PDF bytes.
+Here `options` stands for the map of options and `deadline` for a number
+the server uses to skip late requests. The map wraps the password in a
+function, so the reason never holds it.
+
+The wait includes time in the queue behind other requests. The server
+skips a request that is still queued when its time runs out, unless it
+comes from another node. It finishes a request that has already started,
+so a retry can run the same work twice. Avoid logging the full exit
+reason. It can include the PDF bytes.
 
 ## Choose a server
 

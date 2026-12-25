@@ -107,10 +107,10 @@ defmodule PdfExtractor do
   The server registers as `PdfExtractor` by default. To use a different name,
   pass `:name` here and when you call the server.
 
-  To run a second server under the same supervisor, give it both a unique
-  name and a unique child ID. Add this child alongside `PdfExtractor`.
+  To run a second server under the same supervisor, give it a unique name.
+  The name is also its child ID. Add this child alongside `PdfExtractor`.
 
-      Supervisor.child_spec({PdfExtractor, name: :invoices}, id: :invoices)
+      {PdfExtractor, name: :invoices}
 
   Returns `{:error, {:already_started, pid}}` if the name is in use.
   Unknown options raise `ArgumentError`.
@@ -172,11 +172,13 @@ defmodule PdfExtractor do
 
   A box is `{left, top, right, bottom}` in PDF points. Measure right and
   down from the top left of the page. Use `extract_page_info/3` to check the
-  page bounds. The box must fit on the page and have positive width and height.
+  page bounds. The box must have positive width and height. It can cross
+  the edge of the page, but a box fully outside the page gives an error.
   Text extraction keeps only characters that fit fully inside the box.
 
-  An empty map selects all pages. The page info functions take page
-  numbers only. The metadata functions read the whole document.
+  An empty map selects no pages and gives `{:ok, %{}}`. The page info
+  functions take page numbers only. The metadata functions read the whole
+  document.
 
   ## Shared options
 
@@ -185,7 +187,10 @@ defmodule PdfExtractor do
 
   - `:name` selects the server by name or PID. It defaults to `PdfExtractor`.
   - `:timeout` sets how long to wait for a reply in milliseconds. It defaults
-    to `5_000`. Use `:infinity` to wait without a limit.
+    to `5_000`. Use `:infinity` to wait without a limit. The wait includes
+    time in the queue behind other requests. The server skips a request
+    that is still queued when its time runs out, unless it comes from
+    another node. It finishes a request that has already started.
   - `:password` takes the password as a string. It defaults to `nil`.
 
   Both text functions also accept `:layout`. Set it to `true` to add spaces
@@ -195,7 +200,8 @@ defmodule PdfExtractor do
 
   The server returns `{:error, exception}` if it cannot read the PDF or
   process the selection. A missing file, a wrong or missing password on a
-  protected file, or a box outside the page gives `{:error, %Pythonx.Error{}}`.
+  protected file, a box fully outside the page, or a PDF over a memory
+  limit gives `{:error, %Pythonx.Error{}}`.
   An argument such as `"0"` for `pages` gives `{:error, %FunctionClauseError{}}`.
 
   Unknown or duplicate option keys and invalid password types raise
@@ -760,9 +766,8 @@ defmodule PdfExtractor do
 
   ## Image options
 
-  - `:width` sets the target width of each page or area in pixels. Use a
-    positive integer. The height scales with the width. Rounding can change
-    the final size by a pixel.
+  - `:width` sets the width of each page or area in pixels. Use a positive
+    integer. The height scales with the width.
   - `:resolution` sets the number of pixels per inch. Use a positive number.
     If you omit both size options, the default is 72 pixels per inch.
   - `:antialias` smooths the edges of text and lines when `true`. It defaults

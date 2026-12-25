@@ -17,14 +17,19 @@ or send it in an HTTP response with the content type `image/png`.
 
 ## Choose the image size
 
-Use `:width` for a thumbnail. Give a positive integer in pixels. The height
-follows the shape of the page. Rounding can change the width by one pixel.
-For example, `width: 333` gives a 334 × 431 PNG on page `0` of the sample
-invoice. If you need an exact fit, set the display width on your web page too.
+Use `:width` for a thumbnail. Give a positive integer in pixels. The image
+is exactly that wide, and the height follows the shape of the page.
+For example, `width: 333` gives a 333 × 431 PNG on page `0` of the sample
+invoice.
 
 Use `:resolution` to keep the same scale across pages of different sizes.
 Give a positive number of pixels per inch. The default is `72`, or one
 pixel per PDF point. Passing both options raises `ArgumentError`.
+
+An image of more than 50 million pixels returns an error. PdfExtractor
+draws the full page and then cuts out the area, so a small area with a
+large `:width` can go over the limit. See [Deployment](deployment.md#limit-memory-use)
+to change it.
 
 To check the size, read the width and height from the PNG header and
 count the bytes in the binary.

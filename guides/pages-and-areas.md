@@ -25,8 +25,8 @@ Page numbers start at `0`. Use the second argument to choose what to read.
 | `%{0 => number, 1 => nil}` | One box on the first page and the whole second page |
 | `%{0 => [box1, box2]}` | Two boxes on the first page, in the order you gave them |
 
-An empty map `%{}` also selects **all pages**. If you build a map of
-areas in code, check for an empty map before you call PdfExtractor.
+An empty map `%{}` selects **no pages** and returns `{:ok, %{}}`.
+Pass `[]` to read every page.
 
 PdfExtractor skips negative numbers and pages past the end. The other
 pages keep their numbers. This invoice has two pages.
@@ -42,9 +42,9 @@ PdfExtractor.extract_text(file, 2)
 
 ## Check the page size
 
-Use `PdfExtractor.extract_page_info/3` to get the width, height and
-rotation of each page. It takes page numbers only. Omit them to count
-all the pages with `map_size/1`.
+Use `PdfExtractor.extract_page_info/3` to get the width, height,
+rotation and edges of each page. It takes page numbers only. Omit them
+to count all the pages with `map_size/1`.
 
 ```elixir
 {:ok, pages} = PdfExtractor.extract_page_info(file)
@@ -52,19 +52,26 @@ map_size(pages)
 # 2
 
 pages[0]
-# %{width: 612.0, rotation: 0, height: 792.0}
+# %{width: 612.0, height: 792.0, rotation: 0,
+#   left: 0.0, top: 0.0, right: 612.0, bottom: 792.0}
 ```
 
 A box is `{x0, y0, x1, y1}` in PDF points. There are 72 points per inch.
 The first pair marks the top left corner of the box. The second pair
 marks the bottom right corner.
 
-Measure both corners from the **top left of the page**, at `{0, 0}`.
-Move right to increase x and down to increase y. The invoice number
-box starts 504 points from the left and 58 points from the top.
+Measure both corners from the **top left of the page**. Move right to
+increase x and down to increase y. The invoice number box starts 504
+points from the left and 58 points from the top.
 
-Keep the box inside the page. If it extends past the page edge,
-the call returns `{:error, %Pythonx.Error{}}`.
+On most pages the top left corner is `{0, 0}`. Some pages start at other
+coordinates, even negative ones. The `left`, `top`, `right` and `bottom`
+edges show where the page sits. The box of a whole page is
+`{left, top, right, bottom}`.
+
+A box can cross the page edge. Text, words and tables include everything
+inside the box, even what is drawn off the page. Images are cut to the
+page. A box fully outside the page returns `{:error, %Pythonx.Error{}}`.
 
 ## Find a field on a sample page
 

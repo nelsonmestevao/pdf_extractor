@@ -98,9 +98,50 @@ If startup fails on a missing `.venv/pyvenv.cfg`, check for an incomplete
 copy. Pythonx skips setup as soon as it sees the project directory.
 Rebuild with an empty Pythonx cache and copy the full directory again.
 
+## Limit memory use
+
+Python runs inside the same OS process as the BEAM, so a PDF that uses
+too much memory can take the whole node down. Two limits make the
+functions return `{:error, exception}` for some of these files instead.
+These are the defaults. Change them in your config.
+
+```elixir
+config :pdf_extractor,
+  # The largest image to draw, in pixels.
+  max_pixels: 50_000_000,
+  # The largest size of one stream of the PDF once unpacked, in bytes.
+  max_stream_bytes: 100_000_000
+```
+
+`PdfExtractor.render_pages/3` draws the full page and then cuts out the
+area, so `:max_pixels` counts the full page. A small area with a large
+`:width` can go over it. Drawing takes about 16 bytes per pixel at the
+peak, so the default needs around 750 MB. Use a lower `:max_pixels` on
+a small server.
+
+`:max_stream_bytes` counts the output of each Flate, LZW or RunLength
+stream on its own. It does not cover `PdfExtractor.render_pages/3`,
+where a different library unpacks the streams.
+
+These limits stop some hostile files, not all. A PDF of a few hundred
+bytes can still use up the memory or keep the server busy for minutes,
+in every function. If you accept files from strangers, run PdfExtractor
+on a separate node with its own memory limit, so that a crash there does
+not take your app down.
+
 ## Plan for queued calls
 
 Each PdfExtractor server runs one call at a time. A long render can
 delay a short text request to the same server. Time in the queue counts
 toward the caller's timeout, which defaults to 5,000 ms. See
 [Errors and timeouts](errors-and-timeouts.md).
+
+Renders also take turns across all servers, because PDFium, the library
+that draws the images, is not thread-safe. The wait for a turn counts
+toward the timeout too.
+
+## Upgrade nodes that share a server
+
+A node that calls a PdfExtractor server on another node needs the same
+version of this library as that node. Upgrade the nodes that run the
+server first.
