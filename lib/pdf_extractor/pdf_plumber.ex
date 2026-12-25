@@ -46,6 +46,7 @@ defmodule PdfExtractor.PdfPlumber do
   from pdfminer.lzw import LZWDecoder
   from pdfminer.utils import decode_text
   from pdfplumber import page as pdfplumber_page
+  from pdfplumber.table import TableSettings
   from pdfplumber.utils import get_bbox_overlap
   from pdfplumber.utils.exceptions import PdfminerException
 
@@ -232,15 +233,19 @@ defmodule PdfExtractor.PdfPlumber do
       # Embedded fonts carry a subset tag, such as "ABCDEF+Helvetica-Bold".
       return re.sub(r"^[A-Z]{6}[+]", "", name)
 
+  def box(edges):
+      return tuple(float(edge) for edge in edges)
+
   def extract_tables(page, options):
-      settings = {
-          "vertical_strategy": options["vertical_strategy"],
-          "horizontal_strategy": options["horizontal_strategy"],
-      }
-      return encode_term([
-          (table.extract(), float(table.bbox[0]), float(table.bbox[1]), float(table.bbox[2]), float(table.bbox[3]))
-          for table in page.find_tables(settings)
-      ])
+      settings = TableSettings.resolve(dict(options["settings"]))
+      text = settings.text_settings
+      tables = page.find_tables(settings)
+      if options["cells"]:
+          return encode_term([
+              (table.extract(**text), *box(table.bbox), [[cell and box(cell) for cell in row.cells] for row in table.rows])
+              for table in tables
+          ])
+      return encode_term([(table.extract(**text), *box(table.bbox)) for table in tables])
 
   def extract_page_info(page, options):
       left, top, right, bottom = (float(edge) for edge in page.bbox)
@@ -347,8 +352,8 @@ defmodule PdfExtractor.PdfPlumber do
         }
   @type text_options :: %{layout: boolean(), password: String.t() | nil}
   @type table_options :: %{
-          vertical_strategy: PdfExtractor.table_strategy(),
-          horizontal_strategy: PdfExtractor.table_strategy(),
+          settings: %{optional(atom()) => atom() | number() | [number()]},
+          cells: boolean(),
           password: String.t() | nil
         }
 
@@ -505,6 +510,10 @@ defmodule PdfExtractor.PdfPlumber do
 
   defp decode_table({rows, left, top, right, bottom}) do
     %{rows: rows, left: left, right: right, top: top, bottom: bottom}
+  end
+
+  defp decode_table({rows, left, top, right, bottom, cells}) do
+    %{rows: rows, left: left, right: right, top: top, bottom: bottom, cells: cells}
   end
 
   defp decode_page_info({width, height, rotation, left, top, right, bottom}) do
