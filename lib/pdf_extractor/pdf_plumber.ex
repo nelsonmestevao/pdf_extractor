@@ -39,6 +39,7 @@ defmodule PdfExtractor.PdfPlumber do
   import threading
   import traceback
   import types
+  import warnings
   import zlib
   from contextlib import contextmanager
   from io import BytesIO
@@ -46,6 +47,7 @@ defmodule PdfExtractor.PdfPlumber do
   from pdfminer.lzw import LZWDecoder
   from pdfminer.utils import decode_text
   from pdfplumber import page as pdfplumber_page
+  from pdfplumber.table import TableSettings
   from pdfplumber.utils import get_bbox_overlap
   from pdfplumber.utils.exceptions import PdfminerException
 
@@ -106,6 +108,8 @@ defmodule PdfExtractor.PdfPlumber do
 
       pdfplumber_page.ActualTextAggregator = ActualTextAggregator
       pdfplumber_page.PDFPageAggregatorWithMarkedContent = ActualTextAggregator
+      # The text of annotations is decoded here, not by pdfplumber.
+      warnings.filterwarnings("ignore", message="Could not decode", module="pdfplumber")
 
   render_lock = vars(pdfplumber_page).setdefault("render_lock", threading.Lock())
 
@@ -228,19 +232,79 @@ defmodule PdfExtractor.PdfPlumber do
           for word in page.extract_words()
       ])
 
+  def search(page, options):
+      matches = page.search(
+          options["pattern"].decode("utf-8"),
+          regex=options["regex"],
+          case=options["case_sensitive"],
+          main_group=options["main_group"],
+          return_chars=False,
+      )
+      return encode_term([
+          (match["text"], *box((match["x0"], match["top"], match["x1"], match["bottom"])), list(match["groups"]))
+          for match in matches
+      ])
+
+  def extract_text_lines(page, options):
+      lines = page.extract_text_lines(layout=options["layout"], strip=options["strip"], return_chars=False)
+      return encode_term([
+          (line["text"], *box((line["x0"], line["top"], line["x1"], line["bottom"])))
+          for line in lines
+      ])
+
+  def text_string(value):
+      # PDF text is UTF-16 with a mark at the start, or else PDFDocEncoding. Many
+      # writers use UTF-8 anyway, which pdfplumber reads, but it takes
+      # PDFDocEncoding for UTF-16 and returns the wrong characters.
+      if not isinstance(value, bytes):
+          return value if isinstance(value, str) else None
+      if value.startswith((b"\\xfe\\xff", b"\\xff\\xfe")):
+          return value.decode("utf-16", "replace")
+      try:
+          return value.decode("utf-8-sig")
+      except UnicodeDecodeError:
+          return decode_text(value)
+
+  def annotation(annot):
+      data = annot["data"]
+      action = data.get("A")
+      subtype = data.get("Subtype")
+      return (
+          getattr(subtype, "name", None),
+          text_string(action.get("URI")) if isinstance(action, dict) else None,
+          text_string(data.get("T")),
+          text_string(data.get("Contents")),
+          *box((annot["x0"], annot["top"], annot["x1"], annot["bottom"])),
+      )
+
+  def page_annotations(page):
+      # pdfplumber fails on text that is neither UTF-8 nor UTF-16, unless told not to.
+      page.pdf.raise_unicode_errors = False
+      return [annotation(annot) for annot in page.annots]
+
+  def extract_annotations(page, options):
+      return encode_term(page_annotations(page))
+
+  def extract_hyperlinks(page, options):
+      return encode_term([annot for annot in page_annotations(page) if annot[1] is not None])
+
   def font_name(name):
       # Embedded fonts carry a subset tag, such as "ABCDEF+Helvetica-Bold".
       return re.sub(r"^[A-Z]{6}[+]", "", name)
 
+  def box(edges):
+      return tuple(float(edge) for edge in edges)
+
   def extract_tables(page, options):
-      settings = {
-          "vertical_strategy": options["vertical_strategy"],
-          "horizontal_strategy": options["horizontal_strategy"],
-      }
-      return encode_term([
-          (table.extract(), float(table.bbox[0]), float(table.bbox[1]), float(table.bbox[2]), float(table.bbox[3]))
-          for table in page.find_tables(settings)
-      ])
+      settings = TableSettings.resolve(dict(options["settings"]))
+      text = settings.text_settings
+      tables = page.find_tables(settings)
+      if options["cells"]:
+          return encode_term([
+              (table.extract(**text), *box(table.bbox), [[cell and box(cell) for cell in row.cells] for row in table.rows])
+              for table in tables
+          ])
+      return encode_term([(table.extract(**text), *box(table.bbox)) for table in tables])
 
   def extract_page_info(page, options):
       left, top, right, bottom = (float(edge) for edge in page.bbox)
@@ -346,25 +410,24 @@ defmodule PdfExtractor.PdfPlumber do
           password: String.t() | nil
         }
   @type text_options :: %{layout: boolean(), password: String.t() | nil}
+  @type search_options :: %{
+          pattern: String.t(),
+          regex: boolean(),
+          case_sensitive: boolean(),
+          main_group: non_neg_integer(),
+          password: String.t() | nil
+        }
+  @type text_line_options :: %{layout: boolean(), strip: boolean(), password: String.t() | nil}
   @type table_options :: %{
-          vertical_strategy: PdfExtractor.table_strategy(),
-          horizontal_strategy: PdfExtractor.table_strategy(),
+          settings: %{optional(atom()) => atom() | number() | [number()]},
+          cells: boolean(),
           password: String.t() | nil
         }
 
   @spec extract_text(file_path :: String.t(), PdfExtractor.pages(), text_options()) ::
           %{PdfExtractor.page() => String.t() | list(String.t())}
   def extract_text(file_path, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    extract(
-      "file_path.decode('utf-8')",
-      %{"file_path" => file_path},
-      page_numbers,
-      areas,
-      "extract_text",
-      options
-    )
+    from_file(file_path, pages, "extract_text", options)
   end
 
   @doc """
@@ -376,68 +439,103 @@ defmodule PdfExtractor.PdfPlumber do
   @spec extract_text_from_binary(binary(), PdfExtractor.pages(), text_options()) ::
           %{PdfExtractor.page() => String.t() | list(String.t())}
   def extract_text_from_binary(binary, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    extract(
-      "BytesIO(globals().pop('binary'))",
-      %{"binary" => binary},
-      page_numbers,
-      areas,
-      "extract_text",
-      options
-    )
+    from_binary(binary, pages, "extract_text", options)
   end
 
   @spec extract_words(file_path :: String.t(), PdfExtractor.pages(), word_options()) ::
           %{PdfExtractor.page() => list(PdfExtractor.word()) | list(list(PdfExtractor.word()))}
   def extract_words(file_path, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    "file_path.decode('utf-8')"
-    |> extract(%{"file_path" => file_path}, page_numbers, areas, "extract_words", options)
-    |> decode_pages(&decode_word/1)
+    file_path |> from_file(pages, "extract_words", options) |> decode_pages(&decode_word/1)
   end
 
   @spec extract_words_from_binary(binary(), PdfExtractor.pages(), word_options()) ::
           %{PdfExtractor.page() => list(PdfExtractor.word()) | list(list(PdfExtractor.word()))}
   def extract_words_from_binary(binary, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
+    binary |> from_binary(pages, "extract_words", options) |> decode_pages(&decode_word/1)
+  end
 
-    "BytesIO(globals().pop('binary'))"
-    |> extract(
-      %{"binary" => binary},
-      page_numbers,
-      areas,
-      "extract_words",
-      options
-    )
-    |> decode_pages(&decode_word/1)
+  @spec search(file_path :: String.t(), PdfExtractor.pages(), search_options()) ::
+          %{PdfExtractor.page() => list(PdfExtractor.match()) | list(list(PdfExtractor.match()))}
+  def search(file_path, pages, options) do
+    file_path |> from_file(pages, "search", options) |> decode_pages(&decode_match/1)
+  end
+
+  @spec search_from_binary(binary(), PdfExtractor.pages(), search_options()) ::
+          %{PdfExtractor.page() => list(PdfExtractor.match()) | list(list(PdfExtractor.match()))}
+  def search_from_binary(binary, pages, options) do
+    binary |> from_binary(pages, "search", options) |> decode_pages(&decode_match/1)
+  end
+
+  @spec extract_text_lines(file_path :: String.t(), PdfExtractor.pages(), text_line_options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.text_line()) | list(list(PdfExtractor.text_line()))
+          }
+  def extract_text_lines(file_path, pages, options) do
+    file_path
+    |> from_file(pages, "extract_text_lines", options)
+    |> decode_pages(&decode_text_line/1)
+  end
+
+  @spec extract_text_lines_from_binary(binary(), PdfExtractor.pages(), text_line_options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.text_line()) | list(list(PdfExtractor.text_line()))
+          }
+  def extract_text_lines_from_binary(binary, pages, options) do
+    binary
+    |> from_binary(pages, "extract_text_lines", options)
+    |> decode_pages(&decode_text_line/1)
+  end
+
+  @spec extract_annotations(file_path :: String.t(), PdfExtractor.pages(), options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.annotation()) | list(list(PdfExtractor.annotation()))
+          }
+  def extract_annotations(file_path, pages, options) do
+    file_path
+    |> from_file(pages, "extract_annotations", options)
+    |> decode_pages(&decode_annotation/1)
+  end
+
+  @spec extract_annotations_from_binary(binary(), PdfExtractor.pages(), options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.annotation()) | list(list(PdfExtractor.annotation()))
+          }
+  def extract_annotations_from_binary(binary, pages, options) do
+    binary
+    |> from_binary(pages, "extract_annotations", options)
+    |> decode_pages(&decode_annotation/1)
+  end
+
+  @spec extract_hyperlinks(file_path :: String.t(), PdfExtractor.pages(), options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.annotation()) | list(list(PdfExtractor.annotation()))
+          }
+  def extract_hyperlinks(file_path, pages, options) do
+    file_path
+    |> from_file(pages, "extract_hyperlinks", options)
+    |> decode_pages(&decode_annotation/1)
+  end
+
+  @spec extract_hyperlinks_from_binary(binary(), PdfExtractor.pages(), options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.annotation()) | list(list(PdfExtractor.annotation()))
+          }
+  def extract_hyperlinks_from_binary(binary, pages, options) do
+    binary
+    |> from_binary(pages, "extract_hyperlinks", options)
+    |> decode_pages(&decode_annotation/1)
   end
 
   @spec extract_tables(file_path :: String.t(), PdfExtractor.pages(), table_options()) ::
           %{PdfExtractor.page() => list(PdfExtractor.table()) | list(list(PdfExtractor.table()))}
   def extract_tables(file_path, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    "file_path.decode('utf-8')"
-    |> extract(%{"file_path" => file_path}, page_numbers, areas, "extract_tables", options)
-    |> decode_pages(&decode_table/1)
+    file_path |> from_file(pages, "extract_tables", options) |> decode_pages(&decode_table/1)
   end
 
   @spec extract_tables_from_binary(binary(), PdfExtractor.pages(), table_options()) ::
           %{PdfExtractor.page() => list(PdfExtractor.table()) | list(list(PdfExtractor.table()))}
   def extract_tables_from_binary(binary, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    "BytesIO(globals().pop('binary'))"
-    |> extract(
-      %{"binary" => binary},
-      page_numbers,
-      areas,
-      "extract_tables",
-      options
-    )
-    |> decode_pages(&decode_table/1)
+    binary |> from_binary(pages, "extract_tables", options) |> decode_pages(&decode_table/1)
   end
 
   @spec extract_page_info(
@@ -447,10 +545,8 @@ defmodule PdfExtractor.PdfPlumber do
         ) ::
           %{PdfExtractor.page() => PdfExtractor.page_info()}
   def extract_page_info(file_path, pages, options) when is_integer(pages) or is_list(pages) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    "file_path.decode('utf-8')"
-    |> extract(%{"file_path" => file_path}, page_numbers, areas, "extract_page_info", options)
+    file_path
+    |> from_file(pages, "extract_page_info", options)
     |> decode_pages(&decode_page_info/1)
   end
 
@@ -461,47 +557,34 @@ defmodule PdfExtractor.PdfPlumber do
         ) ::
           %{PdfExtractor.page() => PdfExtractor.page_info()}
   def extract_page_info_from_binary(binary, pages, options) when is_integer(pages) or is_list(pages) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    "BytesIO(globals().pop('binary'))"
-    |> extract(
-      %{"binary" => binary},
-      page_numbers,
-      areas,
-      "extract_page_info",
-      options
-    )
+    binary
+    |> from_binary(pages, "extract_page_info", options)
     |> decode_pages(&decode_page_info/1)
   end
 
   @spec render_pages(file_path :: String.t(), PdfExtractor.pages(), render_options()) ::
           %{PdfExtractor.page() => binary() | list(binary())}
   def render_pages(file_path, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    extract(
-      "file_path.decode('utf-8')",
-      %{"file_path" => file_path},
-      page_numbers,
-      areas,
-      "render_page",
-      options
-    )
+    from_file(file_path, pages, "render_page", options)
   end
 
   @spec render_pages_from_binary(binary(), PdfExtractor.pages(), render_options()) ::
           %{PdfExtractor.page() => binary() | list(binary())}
   def render_pages_from_binary(binary, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
+    from_binary(binary, pages, "render_page", options)
+  end
 
-    extract(
-      "BytesIO(globals().pop('binary'))",
-      %{"binary" => binary},
-      page_numbers,
-      areas,
-      "render_page",
-      options
-    )
+  # `extractor` names the Python function that reads one page or area.
+  defp from_file(file_path, pages, extractor, options) do
+    {page_numbers, areas} = normalize_pages(pages)
+    bindings = %{"file_path" => file_path}
+    extract("file_path.decode('utf-8')", bindings, page_numbers, areas, extractor, options)
+  end
+
+  defp from_binary(binary, pages, extractor, options) do
+    {page_numbers, areas} = normalize_pages(pages)
+    bindings = %{"binary" => binary}
+    extract("BytesIO(globals().pop('binary'))", bindings, page_numbers, areas, extractor, options)
   end
 
   defp normalize_pages(page_number) when is_integer(page_number), do: {[page_number], %{}}
@@ -564,8 +647,33 @@ defmodule PdfExtractor.PdfPlumber do
     }
   end
 
+  defp decode_match({text, left, top, right, bottom, groups}) do
+    %{text: text, left: left, top: top, right: right, bottom: bottom, groups: groups}
+  end
+
+  defp decode_text_line({text, left, top, right, bottom}) do
+    %{text: text, left: left, top: top, right: right, bottom: bottom}
+  end
+
+  defp decode_annotation({subtype, uri, title, contents, left, top, right, bottom}) do
+    %{
+      subtype: subtype,
+      uri: uri,
+      title: title,
+      contents: contents,
+      left: left,
+      top: top,
+      right: right,
+      bottom: bottom
+    }
+  end
+
   defp decode_table({rows, left, top, right, bottom}) do
     %{rows: rows, left: left, right: right, top: top, bottom: bottom}
+  end
+
+  defp decode_table({rows, left, top, right, bottom, cells}) do
+    %{rows: rows, left: left, right: right, top: top, bottom: bottom, cells: cells}
   end
 
   defp decode_page_info({width, height, rotation, left, top, right, bottom}) do
