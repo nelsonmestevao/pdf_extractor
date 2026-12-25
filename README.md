@@ -15,6 +15,7 @@ binary and choose whole pages or a specific area.
 - Words and lines with their positions, and optional font names and sizes
 - Matches of a text search with their positions
 - Tables with their positions and rows of cells
+- Links, notes and other annotations
 - Page sizes, edges and rotations
 - Document metadata such as the author and creation date
 - PNG images of pages or areas
@@ -86,6 +87,7 @@ The last line shows the PNG signature. Use `File.write!/2` to save `png`.
 - [Pages and areas](guides/pages-and-areas.md)
 - [Text and words](guides/text-and-words.md)
 - [Tables](guides/tables.md)
+- [Links and annotations](guides/links-and-annotations.md)
 - [Rendering](guides/rendering.md)
 - [Errors and timeouts](guides/errors-and-timeouts.md)
 - [Deployment](guides/deployment.md)

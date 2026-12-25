@@ -1,0 +1,75 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 7 0 R >> >> /Annots 8 0 R >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> /Annots [14 0 R] >>
+endobj
+5 0 obj
+<< /Length 137 >>
+stream
+BT /F1 12 Tf 72 700 Td (Read the docs) Tj ET
+BT /F1 12 Tf 72 670 Td (Write to us) Tj ET
+BT /F1 12 Tf 72 640 Td (See the next page) Tj ET
+
+endstream
+endobj
+6 0 obj
+<< /Length 43 >>
+stream
+BT /F1 12 Tf 72 700 Td (Source code) Tj ET
+
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+8 0 obj
+[9 0 R 10 0 R 11 0 R 12 0 R 13 0 R]
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Link /Rect [70 696 152 712] /Border [0 0 0] /A << /S /URI /URI (https://hexdocs.pm/pdf_extractor) >> >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Link /Rect [70 666 132 682] /Border [0 0 0] /A << /S /URI /URI (mailto:hello@example.com) >> >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Link /Rect [70 636 172 652] /Border [0 0 0] /Dest [4 0 R /Fit] >>
+endobj
+12 0 obj
+<< /Type /Annot /Subtype /Text /Rect [300 696 320 716] /T (Jos\351) /Contents <FEFF0043006800650063006B002000740068006500200074006F00740061006C003A002000320035002C00350039002020AC> /Name /Comment >>
+endobj
+13 0 obj
+<< /Type /Annot /Subtype /Highlight /Rect [70 696 152 712] /T (Ana) /Contents (Start here) /QuadPoints [70 712 152 712 70 696 152 696] /C [1 1 0] >>
+endobj
+14 0 obj
+<< /Type /Annot /Subtype /Link /Rect [70 696 142 712] /Border [0 0 0] /A << /S /URI /URI (https://github.com/nelsonmestevao/pdf_extractor) >> >>
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000261 00000 n 
+0000000404 00000 n 
+0000000592 00000 n 
+0000000685 00000 n 
+0000000782 00000 n 
+0000000833 00000 n 
+0000000978 00000 n 
+0000001116 00000 n 
+0000001224 00000 n 
+0000001439 00000 n 
+0000001604 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R >>
+startxref
+1765
+%%EOF
