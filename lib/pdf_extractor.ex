@@ -10,9 +10,51 @@ defmodule PdfExtractor do
   @external_resource "README.md"
 
   @default_timeout 5_000
-  @table_strategies [:lines, :lines_strict, :text]
-  @table_defaults [vertical_strategy: :lines, horizontal_strategy: :lines]
+  @table_strategies [:lines, :lines_strict, :text, :explicit]
+  @table_lines [:explicit_vertical_lines, :explicit_horizontal_lines]
+  @table_word_counts [:min_words_vertical, :min_words_horizontal]
+  @table_tolerances [
+    :snap_tolerance,
+    :snap_x_tolerance,
+    :snap_y_tolerance,
+    :join_tolerance,
+    :join_x_tolerance,
+    :join_y_tolerance,
+    :edge_min_length,
+    :edge_min_length_prefilter,
+    :intersection_tolerance,
+    :intersection_x_tolerance,
+    :intersection_y_tolerance,
+    :text_x_tolerance,
+    :text_y_tolerance
+  ]
+  # The settings of pdfplumber's table finder. `nil` leaves its default in place.
+  @table_settings [:vertical_strategy, :horizontal_strategy] ++
+                    @table_lines ++ @table_word_counts ++ @table_tolerances
+  @table_defaults [vertical_strategy: :lines, horizontal_strategy: :lines, cells: false] ++
+                    Enum.map(@table_lines ++ @table_word_counts ++ @table_tolerances, &{&1, nil})
   @render_defaults [width: nil, resolution: nil, antialias: false]
+
+  # What each option accepts. The server checks `:name` and `:timeout`.
+  @option_types Map.new(
+                  [
+                    layout: :boolean,
+                    strip: :boolean,
+                    regex: :boolean,
+                    case_sensitive: :boolean,
+                    main_group: :count,
+                    font: :boolean,
+                    cells: :boolean,
+                    antialias: :boolean,
+                    width: :positive_integer,
+                    resolution: :positive_number,
+                    vertical_strategy: {:one_of, @table_strategies},
+                    horizontal_strategy: {:one_of, @table_strategies}
+                  ] ++
+                    Enum.map(@table_lines, &{&1, :numbers}) ++
+                    Enum.map(@table_word_counts, &{&1, :count}) ++
+                    Enum.map(@table_tolerances, &{&1, :distance})
+                )
 
   @typedoc "A page number. The first page is `0`."
   @type page :: non_neg_integer()
@@ -43,13 +85,46 @@ defmodule PdfExtractor do
           optional(:font_size) => float()
         }
 
-  @typedoc "A table: its rows of cells, and the edges of its bounding box in PDF points."
-  @type table :: %{
-          rows: [[String.t() | nil]],
+  @typedoc """
+  A match of `search/4`: the text that matched and the edges of the box around it in PDF points.
+  `:groups` has the text of each group of a regular expression, or `nil` for a group that matched
+  nothing.
+  """
+  @type match :: %{
+          text: String.t(),
+          left: float(),
+          right: float(),
+          top: float(),
+          bottom: float(),
+          groups: [String.t() | nil]
+        }
+
+  @typedoc "A line of text and the edges of the box around it in PDF points."
+  @type text_line :: %{
+          text: String.t(),
           left: float(),
           right: float(),
           top: float(),
           bottom: float()
+        }
+
+  @typedoc """
+  The edges of a box, `{left, top, right, bottom}`, in PDF points. It can be passed as an `t:area/0`.
+  """
+  @type box :: {float(), float(), float(), float()}
+
+  @typedoc """
+  A table: its rows of cells, and the edges of its bounding box in PDF points. The `:cells` key is
+  there only with `cells: true`. It has the box of each cell, in the same order as `:rows`, and `nil`
+  where the row has no cell.
+  """
+  @type table :: %{
+          required(:rows) => [[String.t() | nil]],
+          required(:left) => float(),
+          required(:right) => float(),
+          required(:top) => float(),
+          required(:bottom) => float(),
+          optional(:cells) => [[box() | nil]]
         }
 
   @typedoc "The size and edges of a page in PDF points, and its rotation in degrees."
@@ -64,7 +139,26 @@ defmodule PdfExtractor do
         }
 
   @typedoc "How to find the edges of the tables."
-  @type table_strategy :: :lines | :lines_strict | :text
+  @type table_strategy :: :lines | :lines_strict | :text | :explicit
+
+  @typedoc """
+  A distance or length in PDF points that tunes how `extract_tables/3` finds tables. Each takes a
+  number of zero or more, or `nil` for the default.
+  """
+  @type table_tolerance ::
+          :snap_tolerance
+          | :snap_x_tolerance
+          | :snap_y_tolerance
+          | :join_tolerance
+          | :join_x_tolerance
+          | :join_y_tolerance
+          | :edge_min_length
+          | :edge_min_length_prefilter
+          | :intersection_tolerance
+          | :intersection_x_tolerance
+          | :intersection_y_tolerance
+          | :text_x_tolerance
+          | :text_y_tolerance
 
   @typedoc "An option of `start_link/1`."
   @type start_option :: {:name, GenServer.name()}
@@ -76,6 +170,16 @@ defmodule PdfExtractor do
   @typedoc "An option of `extract_text/3` and `extract_text_from_binary/3`."
   @type text_option :: option() | {:layout, boolean()}
 
+  @typedoc "An option of `search/4` and `search_from_binary/4`."
+  @type search_option ::
+          option()
+          | {:regex, boolean()}
+          | {:case_sensitive, boolean()}
+          | {:main_group, non_neg_integer()}
+
+  @typedoc "An option of `extract_text_lines/3` and `extract_text_lines_from_binary/3`."
+  @type text_line_option :: option() | {:layout, boolean()} | {:strip, boolean()}
+
   @typedoc "An option of `extract_words/3` and `extract_words_from_binary/3`."
   @type word_option :: option() | {:font, boolean()}
 
@@ -84,6 +188,12 @@ defmodule PdfExtractor do
           option()
           | {:vertical_strategy, table_strategy()}
           | {:horizontal_strategy, table_strategy()}
+          | {:explicit_vertical_lines, [number()] | nil}
+          | {:explicit_horizontal_lines, [number()] | nil}
+          | {:min_words_vertical, non_neg_integer() | nil}
+          | {:min_words_horizontal, non_neg_integer() | nil}
+          | {table_tolerance(), number() | nil}
+          | {:cells, boolean()}
 
   @typedoc "An option of `render_pages/3` and `render_pages_from_binary/3`."
   @type render_option ::
@@ -385,6 +495,202 @@ defmodule PdfExtractor do
     )
   end
 
+  @doc ~S"""
+  Finds text in a PDF file and returns `{:ok, by_page}`.
+
+  Each page number maps to a list of matches, in reading order. A list of
+  areas gives one list per area. A page or area with no match gives `[]`.
+
+  Each match is a map with the `:text` that matched and the edges of the
+  box around it in PDF points (`:left`, `:top`, `:right` and `:bottom`).
+  Pass the box as an area to render the match or to read what is near it.
+
+  The search runs on the text that `extract_text/3` returns, line by line,
+  with one space between words. A match cannot span two lines. Empty
+  matches and matches of only spaces are left out.
+
+  ## Patterns
+
+  The pattern is a string. By default it is plain text, so `"(0%)"` finds
+  exactly those characters.
+
+  - `:regex` reads the pattern as a regular expression when `true`. It
+    defaults to `false`. The syntax is the one of Python's
+    [`re`](https://docs.python.org/3/library/re.html) module, which is
+    close to the one of `Regex` but not the same. A named group, for
+    example, is `(?P<name>...)`. `^` and `$` match the start and the end
+    of the whole text. Start the pattern with `(?m)` to match them at
+    each line.
+  - `:case_sensitive` ignores the case of letters when `false`. It defaults
+    to `true`.
+  - `:main_group` picks the group whose text and box each match gets. It
+    takes an integer of zero or more and defaults to `0`, the whole match.
+    Use it to find a label and get only the value after it.
+
+  With `regex: true`, each match also has the text of every group in
+  `:groups`, in order. A group that took no part in the match gives `nil`.
+  Without groups, `:groups` is `[]`.
+
+  A pattern that is not a string, or an invalid option, raises
+  `ArgumentError`. A pattern that is not a valid regular expression, or a
+  `:main_group` the pattern does not have, gives
+  `{:error, %Pythonx.Error{}}`. A slow regular expression keeps the server
+  busy until it ends, even after the call times out.
+
+  See `extract_text/3` for pages, areas, shared options and errors.
+
+  ## Examples
+
+    Find a word on a page.
+
+      iex> PdfExtractor.search("priv/fixtures/fatura.pdf", "Quantia", 0)
+      {:ok,
+       %{
+         0 => [
+           %{
+             text: "Quantia",
+             left: 534.0,
+             top: 196.14225,
+             right: 568.0695,
+             bottom: 205.89225,
+             groups: []
+           }
+         ]
+       }}
+
+    Find a label and get the value after it.
+
+      iex> {:ok, %{0 => [total]}} =
+      ...>   PdfExtractor.search("priv/fixtures/fatura.pdf", "(?m)^Total: (.+)$", 0,
+      ...>     regex: true,
+      ...>     main_group: 1
+      ...>   )
+      ...>
+      ...> total.text
+      "1 525,59 €"
+
+    Count the matches on every page, ignoring case.
+
+      iex> {:ok, pages} =
+      ...>   PdfExtractor.search("priv/fixtures/fatura.pdf", "total", [], case_sensitive: false)
+      ...>
+      ...> Map.new(pages, fn {page, matches} -> {page, length(matches)} end)
+      %{0 => 2, 1 => 0}
+
+  """
+  @spec search(file_path :: String.t(), pattern :: String.t(), pages(), [search_option()]) ::
+          result([match()])
+  def search(file_path, pattern, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_search_opts!(pattern, opts)
+    call(name, :search, [file_path, pages, search_options(pattern, opts)], timeout)
+  end
+
+  @doc """
+  Finds text in PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with a list of matches per page or one list per
+  area. Returns `{:error, exception}` if the server cannot read the binary
+  or run the search.
+
+  See `search/4` for the matches, patterns and options, and `extract_text/3`
+  for pages, areas, shared options and errors.
+
+  ## Examples
+
+      iex> content = File.read!("priv/fixtures/fatura.pdf")
+      ...> {:ok, %{0 => [match]}} = PdfExtractor.search_from_binary(content, "FATURA", 0)
+      ...> {match.left, match.top}
+      {464.25, 27.770250000000033}
+
+  """
+  @spec search_from_binary(binary(), pattern :: String.t(), pages(), [search_option()]) ::
+          result([match()])
+  def search_from_binary(binary, pattern, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_search_opts!(pattern, opts)
+    call(name, :search_from_binary, [binary, pages, search_options(pattern, opts)], timeout)
+  end
+
+  @doc """
+  Reads lines of text and their positions from a PDF file and returns `{:ok, by_page}`.
+
+  Each page number maps to a list of lines from top to bottom. A list of
+  areas gives one list per area. A page or area with no text gives `[]`.
+
+  Each line is a map with its `:text` and the edges of the box around it
+  in PDF points (`:left`, `:top`, `:right` and `:bottom`). The lines are
+  the same as in the string that `extract_text/3` returns.
+
+  ## Line options
+
+  - `:layout` adds spaces that keep columns aligned when `true`, as in
+    `extract_text/3`. It defaults to `false`.
+  - `:strip` removes the spaces at the start and end of each line when
+    `true`. It defaults to `true` and only matters with `layout: true`.
+
+  Returns `{:error, exception}` if the server cannot read the file or
+  process the selection. A non-boolean `:layout` or `:strip` raises
+  `ArgumentError`. See `extract_text/3` for pages, areas, shared options
+  and errors.
+
+  ## Examples
+
+    Read the lines of an area.
+
+      iex> PdfExtractor.extract_text_lines("priv/fixtures/fatura.pdf", %{0 => {0, 215, 612, 235}})
+      {:ok,
+       %{
+         0 => [
+           %{
+             text: "Trabalho 1 1 500,00 € 1 500,00 €",
+             left: 44.25,
+             top: 221.64225,
+             right: 567.98746875,
+             bottom: 231.39225
+           }
+         ]
+       }}
+
+    Find the line that sits lowest on a page.
+
+      iex> {:ok, %{0 => lines}} = PdfExtractor.extract_text_lines("priv/fixtures/fatura.pdf", 0)
+      ...> Enum.max_by(lines, & &1.bottom).text
+      "Total: 1 525,59 €"
+
+  """
+  @spec extract_text_lines(file_path :: String.t(), pages(), [text_line_option()]) ::
+          result([text_line()])
+  def extract_text_lines(file_path, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, layout: false, strip: true)
+    options = Map.take(opts, [:layout, :strip, :password])
+    call(name, :extract_text_lines, [file_path, pages, options], timeout)
+  end
+
+  @doc """
+  Reads lines of text and their positions from PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with a list of line maps per page or one list
+  per area. Returns `{:error, exception}` if the server cannot read the
+  binary or process the selection.
+
+  See `extract_text_lines/3` for the line fields and options, and
+  `extract_text/3` for pages, areas, shared options and errors.
+
+  ## Examples
+
+      iex> content = File.read!("priv/fixtures/fatura.pdf")
+      ...> {:ok, %{0 => lines}} = PdfExtractor.extract_text_lines_from_binary(content, 0)
+      ...> lines |> Enum.take(2) |> Enum.map(& &1.text)
+      ["Text Example Bill FATURA", "# 2025010002"]
+
+  """
+  @spec extract_text_lines_from_binary(binary(), pages(), [text_line_option()]) ::
+          result([text_line()])
+  def extract_text_lines_from_binary(binary, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, layout: false, strip: true)
+    options = Map.take(opts, [:layout, :strip, :password])
+    call(name, :extract_text_lines_from_binary, [binary, pages, options], timeout)
+  end
+
   @doc """
   Reads words and their positions from a PDF file and returns `{:ok, by_page}`.
 
@@ -546,13 +852,60 @@ defmodule PdfExtractor do
   ## Table borders
 
   Use `:vertical_strategy` to find columns and `:horizontal_strategy` to
-  find rows. Both default to `:lines`. Each accepts one of three values.
+  find rows. Both default to `:lines`. Each accepts one of four values.
 
   - `:lines` uses drawn lines and the sides of rectangles.
   - `:lines_strict` uses drawn lines and ignores the sides of rectangles.
   - `:text` uses word alignment to find borders.
+  - `:explicit` uses only the lines you give.
 
   Any other strategy raises `ArgumentError`.
+
+  Give your own lines with `:explicit_vertical_lines`, a list of x
+  positions, and `:explicit_horizontal_lines`, a list of y positions. Both
+  are in PDF points from the top left of the page. Each line runs across
+  the whole page or area. The `:explicit` strategy needs two or more lines
+  and raises `ArgumentError` with fewer. With the other strategies, your
+  lines add to the ones they find.
+
+  ## Tuning
+
+  These options change how lines become cells. Each takes a number of
+  zero or more, in PDF points. Leave an option out or pass `nil` to keep
+  its default. Any other value raises `ArgumentError`.
+
+  - `:snap_tolerance` moves lines this close to each other onto one line.
+    It defaults to `3`. `:snap_x_tolerance` sets it for vertical lines only
+    and `:snap_y_tolerance` for horizontal lines only.
+  - `:join_tolerance` joins two pieces of the same line when their ends
+    are this close. It defaults to `3`. `:join_x_tolerance` sets it for
+    horizontal lines only and `:join_y_tolerance` for vertical lines only.
+  - `:edge_min_length` drops lines shorter than this, after the snap and
+    the join. It defaults to `3`.
+  - `:edge_min_length_prefilter` drops drawn lines shorter than this
+    before the snap and the join. It defaults to `1`.
+  - `:intersection_tolerance` counts two lines as crossing when they
+    come this close. It defaults to `3`. `:intersection_x_tolerance` and
+    `:intersection_y_tolerance` set it for one direction only.
+  - `:text_x_tolerance` and `:text_y_tolerance` set how far apart two
+    characters can be and still form one word. Both default to `3`. They
+    apply to the `:text` strategy and to the text of each cell.
+
+  Two more options apply to the `:text` strategy. Each takes an integer
+  of zero or more.
+
+  - `:min_words_vertical` sets how many words must line up to make a
+    vertical line. It defaults to `3`.
+  - `:min_words_horizontal` sets how many words must line up to make a
+    horizontal line. It defaults to `1`.
+
+  ## Cell boxes
+
+  Set `:cells` to `true` to add `:cells` to each table. It holds the box
+  of each cell as `{left, top, right, bottom}`, in the same order as
+  `:rows`. A position with no cell gives `nil`. Pass a box as an area to
+  read or render that cell. The default is `false`, and any other value
+  raises `ArgumentError`.
 
   ## Examples
 
@@ -612,12 +965,51 @@ defmodule PdfExtractor do
          ]
        }}
 
+    Give the lines yourself when the rows have no borders.
+
+      iex> PdfExtractor.extract_tables("priv/fixtures/fatura.pdf", 0,
+      ...>   vertical_strategy: :explicit,
+      ...>   horizontal_strategy: :explicit,
+      ...>   explicit_vertical_lines: [29.25, 357.75, 432.75, 507.75, 582.75],
+      ...>   explicit_horizontal_lines: [190.5, 211.5, 235, 252]
+      ...> )
+      {:ok,
+       %{
+         0 => [
+           %{
+             rows: [
+               ["Item", "Quantidade", "Avaliar", "Quantia"],
+               ["Trabalho", "1", "1 500,00 €", "1 500,00 €"],
+               ["Mais trabalho", "1", "25,59 €", "25,59 €"]
+             ],
+             left: 29.25,
+             top: 190.5,
+             right: 582.75,
+             bottom: 252.0
+           }
+         ]
+       }}
+
+    Get the box of each cell.
+
+      iex> {:ok, %{0 => [table]}} =
+      ...>   PdfExtractor.extract_tables("priv/fixtures/fatura.pdf", 0, cells: true)
+      ...>
+      ...> table.cells
+      [
+        [
+          {29.25, 190.5, 357.75, 211.5},
+          {357.75, 190.5, 432.75, 211.5},
+          {432.75, 190.5, 507.75, 211.5},
+          {507.75, 190.5, 582.75, 211.5}
+        ]
+      ]
+
   """
   @spec extract_tables(file_path :: String.t(), pages(), [table_option()]) :: result([table()])
   def extract_tables(file_path, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name} = opts = validate_opts!(opts, @table_defaults)
-    options = Map.take(opts, [:vertical_strategy, :horizontal_strategy, :password])
-    call(name, :extract_tables, [file_path, pages, options], timeout)
+    %{timeout: timeout, name: name} = opts = validate_table_opts!(opts)
+    call(name, :extract_tables, [file_path, pages, table_options(opts)], timeout)
   end
 
   @doc """
@@ -627,8 +1019,9 @@ defmodule PdfExtractor do
   per area. Returns `{:error, exception}` if the server cannot read the
   binary or process the selection.
 
-  See `extract_tables/3` for rows, cell values and border strategies, and
-  `extract_text/3` for pages, areas, shared options and errors.
+  See `extract_tables/3` for rows, cell values, border strategies, tuning
+  and cell boxes, and `extract_text/3` for pages, areas, shared options
+  and errors.
 
   ## Examples
 
@@ -650,9 +1043,8 @@ defmodule PdfExtractor do
   """
   @spec extract_tables_from_binary(binary(), pages(), [table_option()]) :: result([table()])
   def extract_tables_from_binary(binary, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name} = opts = validate_opts!(opts, @table_defaults)
-    options = Map.take(opts, [:vertical_strategy, :horizontal_strategy, :password])
-    call(name, :extract_tables_from_binary, [binary, pages, options], timeout)
+    %{timeout: timeout, name: name} = opts = validate_table_opts!(opts)
+    call(name, :extract_tables_from_binary, [binary, pages, table_options(opts)], timeout)
   end
 
   @doc """
@@ -904,7 +1296,7 @@ defmodule PdfExtractor do
 
     case Keyword.validate(opts, defaults) do
       {:ok, opts} ->
-        Enum.each(opts, &validate_opt!/1)
+        Enum.each(opts, fn {key, value} -> validate_opt!(key, value, defaults[key]) end)
         password = opts[:password]
         %{Map.new(opts) | password: fn -> password end}
 
@@ -917,53 +1309,75 @@ defmodule PdfExtractor do
     end
   end
 
-  defp validate_opt!({:password, password}) when is_binary(password) or is_nil(password), do: :ok
+  defp validate_opt!(:password, password, _default) when is_binary(password) or is_nil(password), do: :ok
 
-  defp validate_opt!({:password, _password}) do
+  defp validate_opt!(:password, _password, _default) do
     raise ArgumentError, "expected :password to be a string or nil"
   end
 
-  defp validate_opt!({:font, font}) when is_boolean(font), do: :ok
+  # An option whose default is `nil` can be set to `nil`, to leave it out.
+  defp validate_opt!(_key, nil, nil), do: :ok
 
-  defp validate_opt!({:font, font}) do
-    raise ArgumentError, "expected :font to be a boolean, got: #{inspect(font)}"
+  defp validate_opt!(key, value, _default) do
+    type = Map.get(@option_types, key)
+
+    if type && not valid_opt?(type, value) do
+      raise ArgumentError,
+            "expected #{inspect(key)} to be #{describe_type(type)}, got: #{inspect(value)}"
+    end
+
+    :ok
   end
 
-  defp validate_opt!({:layout, layout}) when is_boolean(layout), do: :ok
+  defp valid_opt?(:boolean, value), do: is_boolean(value)
+  defp valid_opt?(:positive_integer, value), do: is_integer(value) and value > 0
+  defp valid_opt?(:positive_number, value), do: is_number(value) and value > 0
+  defp valid_opt?(:count, value), do: is_integer(value) and value >= 0
+  defp valid_opt?(:distance, value), do: is_number(value) and value >= 0
+  defp valid_opt?(:numbers, value), do: is_list(value) and Enum.all?(value, &is_number/1)
+  defp valid_opt?({:one_of, values}, value), do: value in values
 
-  defp validate_opt!({:layout, layout}) do
-    raise ArgumentError, "expected :layout to be a boolean, got: #{inspect(layout)}"
+  defp describe_type(:boolean), do: "a boolean"
+  defp describe_type(:positive_integer), do: "a positive integer"
+  defp describe_type(:positive_number), do: "a positive number"
+  defp describe_type(:count), do: "an integer of zero or more"
+  defp describe_type(:distance), do: "a number of zero or more"
+  defp describe_type(:numbers), do: "a list of numbers"
+  defp describe_type({:one_of, values}), do: "one of #{inspect(values)}"
+
+  defp validate_search_opts!(pattern, opts) do
+    if not (is_binary(pattern) and String.valid?(pattern)) do
+      raise ArgumentError, "expected the pattern to be a string"
+    end
+
+    validate_opts!(opts, regex: false, case_sensitive: true, main_group: 0)
   end
 
-  defp validate_opt!({key, strategy})
-       when key in [:vertical_strategy, :horizontal_strategy] and strategy in @table_strategies, do: :ok
-
-  defp validate_opt!({key, strategy}) when key in [:vertical_strategy, :horizontal_strategy] do
-    raise ArgumentError,
-          "expected #{inspect(key)} to be one of #{inspect(@table_strategies)}, got: #{inspect(strategy)}"
+  defp search_options(pattern, opts) do
+    opts
+    |> Map.take([:regex, :case_sensitive, :main_group, :password])
+    |> Map.put(:pattern, pattern)
   end
 
-  defp validate_opt!({:width, width}) when is_nil(width) or (is_integer(width) and width > 0), do: :ok
+  defp validate_table_opts!(opts) do
+    opts = validate_opts!(opts, @table_defaults)
 
-  defp validate_opt!({:width, width}) do
-    raise ArgumentError, "expected :width to be a positive integer, got: #{inspect(width)}"
+    for {strategy, lines} <- [
+          vertical_strategy: :explicit_vertical_lines,
+          horizontal_strategy: :explicit_horizontal_lines
+        ],
+        opts[strategy] == :explicit and length(opts[lines] || []) < 2 do
+      raise ArgumentError,
+            "expected #{inspect(lines)} to have two or more positions when #{inspect(strategy)} is :explicit"
+    end
+
+    opts
   end
 
-  defp validate_opt!({:resolution, resolution}) when is_nil(resolution) or (is_number(resolution) and resolution > 0),
-    do: :ok
-
-  defp validate_opt!({:resolution, resolution}) do
-    raise ArgumentError,
-          "expected :resolution to be a positive number, got: #{inspect(resolution)}"
+  defp table_options(opts) do
+    settings = for key <- @table_settings, not is_nil(opts[key]), into: %{}, do: {key, opts[key]}
+    %{settings: settings, cells: opts.cells, password: opts.password}
   end
-
-  defp validate_opt!({:antialias, antialias}) when is_boolean(antialias), do: :ok
-
-  defp validate_opt!({:antialias, antialias}) do
-    raise ArgumentError, "expected :antialias to be a boolean, got: #{inspect(antialias)}"
-  end
-
-  defp validate_opt!(_other), do: :ok
 
   defp validate_render_opts!(opts) do
     opts = validate_opts!(opts, @render_defaults)

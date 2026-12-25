@@ -12,7 +12,8 @@ binary and choose whole pages or a specific area.
 ## What you can extract
 
 - Text from pages or areas
-- Words with their positions and optional font names and sizes
+- Words and lines with their positions, and optional font names and sizes
+- Matches of a text search with their positions
 - Tables with their positions and rows of cells
 - Page sizes, edges and rotations
 - Document metadata such as the author and creation date
