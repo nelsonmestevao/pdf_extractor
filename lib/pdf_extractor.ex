@@ -109,6 +109,23 @@ defmodule PdfExtractor do
         }
 
   @typedoc """
+  An annotation, such as a link, a note or a highlight, and the edges of its box in PDF points.
+  `:subtype` is the kind of annotation as the PDF names it, such as `"Link"`. `:uri` is the address
+  a link opens. `:title` is most often the author. Each of these is `nil` when the annotation does
+  not have it.
+  """
+  @type annotation :: %{
+          subtype: String.t() | nil,
+          uri: String.t() | nil,
+          title: String.t() | nil,
+          contents: String.t() | nil,
+          left: float(),
+          right: float(),
+          top: float(),
+          bottom: float()
+        }
+
+  @typedoc """
   The edges of a box, `{left, top, right, bottom}`, in PDF points. It can be passed as an `t:area/0`.
   """
   @type box :: {float(), float(), float(), float()}
@@ -832,6 +849,156 @@ defmodule PdfExtractor do
       [binary, pages, %{password: password, font: font}],
       timeout
     )
+  end
+
+  @doc """
+  Reads the annotations of a PDF file and returns `{:ok, by_page}`.
+
+  Annotations are what a PDF adds on top of the page: links, notes,
+  highlights, form fields and more. Each page number maps to a list of
+  annotations in the order the PDF lists them. A list of areas gives one
+  list per area, with the annotations that are fully inside it. A page or
+  area with none gives `[]`.
+
+  Each annotation is a map with these keys.
+
+  - `:subtype` is the kind of annotation as the PDF names it, such as
+    `"Link"`, `"Text"` for a note, `"Highlight"` or `"Widget"` for a
+    form field.
+  - `:uri` is the address that a link opens. A link to another page of
+    the same document has no address.
+  - `:title` is the title of the annotation. Most PDF writers put the
+    author there.
+  - `:contents` is the text of the annotation, such as the words of a
+    note.
+  - `:left`, `:top`, `:right` and `:bottom` are the edges of its box in
+    PDF points.
+
+  A key is `nil` when the annotation does not have that value. To get
+  only the links that open an address, use `extract_hyperlinks/3`.
+
+  Returns `{:error, exception}` if the server cannot read the file or
+  process the selection. See `extract_text/3` for pages, areas, shared
+  options and errors.
+
+  ## Examples
+
+    Read the notes that people left on a page.
+
+      iex> {:ok, %{0 => annotations}} =
+      ...>   PdfExtractor.extract_annotations("priv/fixtures/annotations.pdf", 0)
+      ...>
+      ...> for %{subtype: "Text"} = note <- annotations, do: {note.title, note.contents}
+      [{"José", "Check the total: 25,59 €"}]
+
+    Count the annotations of each kind.
+
+      iex> {:ok, %{0 => annotations}} =
+      ...>   PdfExtractor.extract_annotations("priv/fixtures/annotations.pdf", 0)
+      ...>
+      ...> Enum.frequencies_by(annotations, & &1.subtype)
+      %{"Highlight" => 1, "Link" => 3, "Text" => 1}
+
+  """
+  @spec extract_annotations(file_path :: String.t(), pages(), [option()]) ::
+          result([annotation()])
+  def extract_annotations(file_path, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
+    call(name, :extract_annotations, [file_path, pages, %{password: password}], timeout)
+  end
+
+  @doc """
+  Reads the annotations of PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with a list of annotation maps per page or one
+  list per area. Returns `{:error, exception}` if the server cannot read
+  the binary or process the selection.
+
+  See `extract_annotations/3` for the annotation fields, and
+  `extract_text/3` for pages, areas, shared options and errors.
+
+  ## Examples
+
+      iex> content = File.read!("priv/fixtures/annotations.pdf")
+      ...> {:ok, %{1 => [link]}} = PdfExtractor.extract_annotations_from_binary(content, 1)
+      ...> {link.subtype, link.uri}
+      {"Link", "https://github.com/nelsonmestevao/pdf_extractor"}
+
+  """
+  @spec extract_annotations_from_binary(binary(), pages(), [option()]) :: result([annotation()])
+  def extract_annotations_from_binary(binary, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
+    call(name, :extract_annotations_from_binary, [binary, pages, %{password: password}], timeout)
+  end
+
+  @doc """
+  Reads the links of a PDF file that open an address, and returns `{:ok, by_page}`.
+
+  Each page number maps to a list of links. A list of areas gives one list
+  per area, with the links that are fully inside it. A page or area with
+  none gives `[]`.
+
+  Each link is an annotation map, as in `extract_annotations/3`, whose
+  `:uri` is the address, such as `"https://example.com"` or
+  `"mailto:hello@example.com"`. Its box covers the part of the page that
+  a reader clicks. Pass the box as an area to `extract_text/3` to read
+  the text of the link.
+
+  Links to another page of the same document have no address and are
+  left out. Addresses that are only written in the text of a page are
+  not links. Use `search/4` to find those.
+
+  Returns `{:error, exception}` if the server cannot read the file or
+  process the selection. See `extract_text/3` for pages, areas, shared
+  options and errors.
+
+  ## Examples
+
+    List the addresses that each page links to.
+
+      iex> {:ok, pages} = PdfExtractor.extract_hyperlinks("priv/fixtures/annotations.pdf")
+      ...> Map.new(pages, fn {page, links} -> {page, Enum.map(links, & &1.uri)} end)
+      %{
+        0 => ["https://hexdocs.pm/pdf_extractor", "mailto:hello@example.com"],
+        1 => ["https://github.com/nelsonmestevao/pdf_extractor"]
+      }
+
+    Read the text of a link.
+
+      iex> file = "priv/fixtures/annotations.pdf"
+      ...> {:ok, %{0 => [link | _]}} = PdfExtractor.extract_hyperlinks(file, 0)
+      ...> PdfExtractor.extract_text(file, %{0 => {link.left, link.top, link.right, link.bottom}})
+      {:ok, %{0 => "Read the docs"}}
+
+  """
+  @spec extract_hyperlinks(file_path :: String.t(), pages(), [option()]) :: result([annotation()])
+  def extract_hyperlinks(file_path, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
+    call(name, :extract_hyperlinks, [file_path, pages, %{password: password}], timeout)
+  end
+
+  @doc """
+  Reads the links of PDF bytes in memory that open an address.
+
+  Returns `{:ok, by_page}` with a list of links per page or one list per
+  area. Returns `{:error, exception}` if the server cannot read the binary
+  or process the selection.
+
+  See `extract_hyperlinks/3` for the links, and `extract_text/3` for
+  pages, areas, shared options and errors.
+
+  ## Examples
+
+      iex> content = File.read!("priv/fixtures/annotations.pdf")
+      ...> {:ok, %{1 => [link]}} = PdfExtractor.extract_hyperlinks_from_binary(content, 1)
+      ...> link.uri
+      "https://github.com/nelsonmestevao/pdf_extractor"
+
+  """
+  @spec extract_hyperlinks_from_binary(binary(), pages(), [option()]) :: result([annotation()])
+  def extract_hyperlinks_from_binary(binary, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
+    call(name, :extract_hyperlinks_from_binary, [binary, pages, %{password: password}], timeout)
   end
 
   @doc """

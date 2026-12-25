@@ -39,6 +39,7 @@ defmodule PdfExtractor.PdfPlumber do
   import threading
   import traceback
   import types
+  import warnings
   import zlib
   from contextlib import contextmanager
   from io import BytesIO
@@ -107,6 +108,8 @@ defmodule PdfExtractor.PdfPlumber do
 
       pdfplumber_page.ActualTextAggregator = ActualTextAggregator
       pdfplumber_page.PDFPageAggregatorWithMarkedContent = ActualTextAggregator
+      # The text of annotations is decoded here, not by pdfplumber.
+      warnings.filterwarnings("ignore", message="Could not decode", module="pdfplumber")
 
   render_lock = vars(pdfplumber_page).setdefault("render_lock", threading.Lock())
 
@@ -248,6 +251,42 @@ defmodule PdfExtractor.PdfPlumber do
           (line["text"], *box((line["x0"], line["top"], line["x1"], line["bottom"])))
           for line in lines
       ])
+
+  def text_string(value):
+      # PDF text is UTF-16 with a mark at the start, or else PDFDocEncoding. Many
+      # writers use UTF-8 anyway, which pdfplumber reads, but it takes
+      # PDFDocEncoding for UTF-16 and returns the wrong characters.
+      if not isinstance(value, bytes):
+          return value if isinstance(value, str) else None
+      if value.startswith((b"\\xfe\\xff", b"\\xff\\xfe")):
+          return value.decode("utf-16", "replace")
+      try:
+          return value.decode("utf-8-sig")
+      except UnicodeDecodeError:
+          return decode_text(value)
+
+  def annotation(annot):
+      data = annot["data"]
+      action = data.get("A")
+      subtype = data.get("Subtype")
+      return (
+          getattr(subtype, "name", None),
+          text_string(action.get("URI")) if isinstance(action, dict) else None,
+          text_string(data.get("T")),
+          text_string(data.get("Contents")),
+          *box((annot["x0"], annot["top"], annot["x1"], annot["bottom"])),
+      )
+
+  def page_annotations(page):
+      # pdfplumber fails on text that is neither UTF-8 nor UTF-16, unless told not to.
+      page.pdf.raise_unicode_errors = False
+      return [annotation(annot) for annot in page.annots]
+
+  def extract_annotations(page, options):
+      return encode_term(page_annotations(page))
+
+  def extract_hyperlinks(page, options):
+      return encode_term([annot for annot in page_annotations(page) if annot[1] is not None])
 
   def font_name(name):
       # Embedded fonts carry a subset tag, such as "ABCDEF+Helvetica-Bold".
@@ -447,6 +486,46 @@ defmodule PdfExtractor.PdfPlumber do
     |> decode_pages(&decode_text_line/1)
   end
 
+  @spec extract_annotations(file_path :: String.t(), PdfExtractor.pages(), options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.annotation()) | list(list(PdfExtractor.annotation()))
+          }
+  def extract_annotations(file_path, pages, options) do
+    file_path
+    |> from_file(pages, "extract_annotations", options)
+    |> decode_pages(&decode_annotation/1)
+  end
+
+  @spec extract_annotations_from_binary(binary(), PdfExtractor.pages(), options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.annotation()) | list(list(PdfExtractor.annotation()))
+          }
+  def extract_annotations_from_binary(binary, pages, options) do
+    binary
+    |> from_binary(pages, "extract_annotations", options)
+    |> decode_pages(&decode_annotation/1)
+  end
+
+  @spec extract_hyperlinks(file_path :: String.t(), PdfExtractor.pages(), options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.annotation()) | list(list(PdfExtractor.annotation()))
+          }
+  def extract_hyperlinks(file_path, pages, options) do
+    file_path
+    |> from_file(pages, "extract_hyperlinks", options)
+    |> decode_pages(&decode_annotation/1)
+  end
+
+  @spec extract_hyperlinks_from_binary(binary(), PdfExtractor.pages(), options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.annotation()) | list(list(PdfExtractor.annotation()))
+          }
+  def extract_hyperlinks_from_binary(binary, pages, options) do
+    binary
+    |> from_binary(pages, "extract_hyperlinks", options)
+    |> decode_pages(&decode_annotation/1)
+  end
+
   @spec extract_tables(file_path :: String.t(), PdfExtractor.pages(), table_options()) ::
           %{PdfExtractor.page() => list(PdfExtractor.table()) | list(list(PdfExtractor.table()))}
   def extract_tables(file_path, pages, options) do
@@ -574,6 +653,19 @@ defmodule PdfExtractor.PdfPlumber do
 
   defp decode_text_line({text, left, top, right, bottom}) do
     %{text: text, left: left, top: top, right: right, bottom: bottom}
+  end
+
+  defp decode_annotation({subtype, uri, title, contents, left, top, right, bottom}) do
+    %{
+      subtype: subtype,
+      uri: uri,
+      title: title,
+      contents: contents,
+      left: left,
+      top: top,
+      right: right,
+      bottom: bottom
+    }
   end
 
   defp decode_table({rows, left, top, right, bottom}) do

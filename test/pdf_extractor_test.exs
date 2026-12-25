@@ -843,6 +843,169 @@ defmodule PdfExtractorTest do
     end
   end
 
+  describe "extract_annotations/3" do
+    # Built by hand: two pages. The first has three links (two with a URI, one to the next
+    # page), a note and a highlight. The second has one link.
+    @annotations_path "priv/fixtures/annotations.pdf"
+    @docs_link %{
+      subtype: "Link",
+      uri: "https://hexdocs.pm/pdf_extractor",
+      title: nil,
+      contents: nil,
+      left: 70.0,
+      top: 80.0,
+      right: 152.0,
+      bottom: 96.0
+    }
+
+    test "returns every annotation of a page with its box" do
+      assert {:ok, %{0 => annotations}} = PdfExtractor.extract_annotations(@annotations_path, 0)
+
+      assert Enum.map(annotations, &{&1.subtype, &1.uri}) == [
+               {"Link", "https://hexdocs.pm/pdf_extractor"},
+               {"Link", "mailto:hello@example.com"},
+               {"Link", nil},
+               {"Text", nil},
+               {"Highlight", nil}
+             ]
+
+      assert hd(annotations) == @docs_link
+    end
+
+    test "reads titles and contents in the encodings that PDF text uses" do
+      assert {:ok, %{0 => [_, _, _, note, highlight]}} =
+               PdfExtractor.extract_annotations(@annotations_path, 0)
+
+      # The title is in PDFDocEncoding and the contents in UTF-16.
+      assert {note.title, note.contents} == {"José", "Check the total: 25,59 €"}
+      assert {note.left, note.top, note.right, note.bottom} == {300.0, 76.0, 320.0, 96.0}
+      assert {highlight.title, highlight.contents} == {"Ana", "Start here"}
+    end
+
+    test "returns the annotations of every page when no pages are given" do
+      assert {:ok, %{0 => first, 1 => [second]}} = PdfExtractor.extract_annotations(@annotations_path)
+      assert length(first) == 5
+      assert second.uri == "https://github.com/nelsonmestevao/pdf_extractor"
+      assert PdfExtractor.extract_annotations(@annotations_path, [1]) == {:ok, %{1 => [second]}}
+    end
+
+    test "returns an empty list for a page without annotations" do
+      assert PdfExtractor.extract_annotations(@test_file_path) == {:ok, %{0 => [], 1 => []}}
+    end
+
+    test "returns the annotations that are fully inside each area" do
+      assert PdfExtractor.extract_annotations(@annotations_path, %{0 => {60, 70, 160, 100}}) ==
+               {:ok,
+                %{0 => [@docs_link, %{@docs_link | subtype: "Highlight", uri: nil, title: "Ana", contents: "Start here"}]}}
+
+      # The first box cuts through the link, so the link is left out.
+      assert PdfExtractor.extract_annotations(@annotations_path, %{0 => [{100, 70, 160, 100}, {290, 70, 330, 100}]}) ==
+               {:ok,
+                %{
+                  0 => [
+                    [],
+                    [
+                      %{
+                        subtype: "Text",
+                        uri: nil,
+                        title: "José",
+                        contents: "Check the total: 25,59 €",
+                        left: 300.0,
+                        top: 76.0,
+                        right: 320.0,
+                        bottom: 96.0
+                      }
+                    ]
+                  ]
+                }}
+    end
+
+    test "reads text in UTF-8, with or without a mark at the start" do
+      annots =
+        "<</Subtype /Text /Rect [10 10 20 20] /T (Zo\\303\\253) /Contents (\\357\\273\\277caf\\303\\251)>>" <>
+          "<</Subtype /Text /Rect [10 10 20 20] /T <FFFE4100E900> /Contents (Ren\\351e)>>" <>
+          "<</Rect [30 10 20 40]>>"
+
+      pdf = build_pdf("", annots: annots)
+
+      assert {:ok, %{0 => [utf8, utf16, bare]}} = PdfExtractor.extract_annotations_from_binary(pdf, 0)
+      assert {utf8.title, utf8.contents} == {"Zoë", "café"}
+      # Little-endian UTF-16, and PDFDocEncoding that pdfplumber cannot read as UTF-8 or UTF-16.
+      assert {utf16.title, utf16.contents} == {"Aé", "Renée"}
+
+      assert bare == %{
+               subtype: nil,
+               uri: nil,
+               title: nil,
+               contents: nil,
+               left: 20.0,
+               top: 752.0,
+               right: 30.0,
+               bottom: 782.0
+             }
+    end
+
+    test "pages outside the range are just ignored" do
+      assert PdfExtractor.extract_annotations(@annotations_path, [999]) == {:ok, %{}}
+    end
+
+    test "returns error for non-existent file" do
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_annotations("non_existent_file.pdf")
+    end
+
+    test "returns error for invalid pages without crashing the server", %{pid: pid} do
+      assert {:error, %FunctionClauseError{}} = PdfExtractor.extract_annotations(@annotations_path, "0")
+      assert Process.alive?(pid)
+    end
+
+    test "raises for unknown options" do
+      assert_raise ArgumentError, ~r/unknown keys \[:layout\]/, fn ->
+        PdfExtractor.extract_annotations(@annotations_path, 0, layout: true)
+      end
+    end
+  end
+
+  describe "extract_hyperlinks/3" do
+    test "returns only the annotations that link to a URI" do
+      assert {:ok, %{0 => [docs, mail], 1 => [source]}} = PdfExtractor.extract_hyperlinks(@annotations_path)
+
+      assert docs == @docs_link
+      assert mail.uri == "mailto:hello@example.com"
+      assert source.uri == "https://github.com/nelsonmestevao/pdf_extractor"
+    end
+
+    test "the box of a link holds the text of the link" do
+      assert {:ok, %{0 => links}} = PdfExtractor.extract_hyperlinks(@annotations_path, 0)
+      areas = Enum.map(links, &{&1.left, &1.top, &1.right, &1.bottom})
+
+      assert PdfExtractor.extract_text(@annotations_path, %{0 => areas}) ==
+               {:ok, %{0 => ["Read the docs", "Write to us"]}}
+    end
+
+    test "returns the links inside each area" do
+      assert PdfExtractor.extract_hyperlinks(@annotations_path, %{0 => [{60, 70, 160, 100}, {0, 130, 612, 792}]}) ==
+               {:ok, %{0 => [[@docs_link], []]}}
+    end
+
+    test "returns an empty list for a page without links" do
+      assert PdfExtractor.extract_hyperlinks(@test_file_path, 0) == {:ok, %{0 => []}}
+    end
+  end
+
+  describe "annotations from a binary" do
+    test "give the same results as from a file" do
+      content = File.read!(@annotations_path)
+
+      for pages <- [[], 1, %{0 => [{60, 70, 160, 100}]}] do
+        assert {:ok, annotations} = PdfExtractor.extract_annotations_from_binary(content, pages)
+        assert PdfExtractor.extract_annotations(@annotations_path, pages) == {:ok, annotations}
+
+        assert {:ok, links} = PdfExtractor.extract_hyperlinks_from_binary(content, pages)
+        assert PdfExtractor.extract_hyperlinks(@annotations_path, pages) == {:ok, links}
+      end
+    end
+  end
+
   describe "extract_tables/3" do
     @header_table %{
       rows: [["Item", "Quantidade", "Avaliar", "Quantia"]],
@@ -1961,6 +2124,7 @@ defmodule PdfExtractorTest do
   # up to "endstream", so nothing may come between it and the content.
   defp build_pdf(content, opts) do
     media_box = Keyword.get(opts, :media_box, "0 0 612 792")
+    annots = Keyword.get(opts, :annots, "")
     filter = Keyword.get(opts, :filter, "")
     params = Keyword.get(opts, :params, "")
 
@@ -1968,7 +2132,7 @@ defmodule PdfExtractorTest do
     %PDF-1.7
     1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
     2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
-    3 0 obj <</Type /Page /Parent 2 0 R /MediaBox [#{media_box}] /Contents 4 0 R /Resources <<>>>> endobj
+    3 0 obj <</Type /Page /Parent 2 0 R /MediaBox [#{media_box}] /Contents 4 0 R /Resources <<>> /Annots [#{annots}]>> endobj
     4 0 obj <</Filter [#{filter}] /DecodeParms <<#{params}>> /Length #{byte_size(content)}>>
     stream
     """ <> content <> "endstream endobj\ntrailer <</Root 1 0 R>>\n%%EOF\n"

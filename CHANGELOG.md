@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add `cells: true` option to `extract_tables/3` and `extract_tables_from_binary/3` to get the box of each cell, which can be used as an area.
 - Add `search/4` and `search_from_binary/4` to find text, as plain text or as a regular expression, and get the box around each match.
 - Add `extract_text_lines/3` and `extract_text_lines_from_binary/3` to get every line of text with its box.
+- Add `extract_hyperlinks/3` and `extract_hyperlinks_from_binary/3` to get the links of a page with their addresses and boxes.
+- Add `extract_annotations/3` and `extract_annotations_from_binary/3` to get every annotation of a page, such as notes and highlights, with its kind, title, contents and box.
 
 ## [0.11.0] - 2026-10-18
 
