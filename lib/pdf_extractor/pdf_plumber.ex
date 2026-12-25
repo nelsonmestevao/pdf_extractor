@@ -355,16 +355,7 @@ defmodule PdfExtractor.PdfPlumber do
   @spec extract_text(file_path :: String.t(), PdfExtractor.pages(), text_options()) ::
           %{PdfExtractor.page() => String.t() | list(String.t())}
   def extract_text(file_path, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    extract(
-      "file_path.decode('utf-8')",
-      %{"file_path" => file_path},
-      page_numbers,
-      areas,
-      "extract_text",
-      options
-    )
+    from_file(file_path, pages, "extract_text", options)
   end
 
   @doc """
@@ -376,68 +367,31 @@ defmodule PdfExtractor.PdfPlumber do
   @spec extract_text_from_binary(binary(), PdfExtractor.pages(), text_options()) ::
           %{PdfExtractor.page() => String.t() | list(String.t())}
   def extract_text_from_binary(binary, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    extract(
-      "BytesIO(globals().pop('binary'))",
-      %{"binary" => binary},
-      page_numbers,
-      areas,
-      "extract_text",
-      options
-    )
+    from_binary(binary, pages, "extract_text", options)
   end
 
   @spec extract_words(file_path :: String.t(), PdfExtractor.pages(), word_options()) ::
           %{PdfExtractor.page() => list(PdfExtractor.word()) | list(list(PdfExtractor.word()))}
   def extract_words(file_path, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    "file_path.decode('utf-8')"
-    |> extract(%{"file_path" => file_path}, page_numbers, areas, "extract_words", options)
-    |> decode_pages(&decode_word/1)
+    file_path |> from_file(pages, "extract_words", options) |> decode_pages(&decode_word/1)
   end
 
   @spec extract_words_from_binary(binary(), PdfExtractor.pages(), word_options()) ::
           %{PdfExtractor.page() => list(PdfExtractor.word()) | list(list(PdfExtractor.word()))}
   def extract_words_from_binary(binary, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    "BytesIO(globals().pop('binary'))"
-    |> extract(
-      %{"binary" => binary},
-      page_numbers,
-      areas,
-      "extract_words",
-      options
-    )
-    |> decode_pages(&decode_word/1)
+    binary |> from_binary(pages, "extract_words", options) |> decode_pages(&decode_word/1)
   end
 
   @spec extract_tables(file_path :: String.t(), PdfExtractor.pages(), table_options()) ::
           %{PdfExtractor.page() => list(PdfExtractor.table()) | list(list(PdfExtractor.table()))}
   def extract_tables(file_path, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    "file_path.decode('utf-8')"
-    |> extract(%{"file_path" => file_path}, page_numbers, areas, "extract_tables", options)
-    |> decode_pages(&decode_table/1)
+    file_path |> from_file(pages, "extract_tables", options) |> decode_pages(&decode_table/1)
   end
 
   @spec extract_tables_from_binary(binary(), PdfExtractor.pages(), table_options()) ::
           %{PdfExtractor.page() => list(PdfExtractor.table()) | list(list(PdfExtractor.table()))}
   def extract_tables_from_binary(binary, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    "BytesIO(globals().pop('binary'))"
-    |> extract(
-      %{"binary" => binary},
-      page_numbers,
-      areas,
-      "extract_tables",
-      options
-    )
-    |> decode_pages(&decode_table/1)
+    binary |> from_binary(pages, "extract_tables", options) |> decode_pages(&decode_table/1)
   end
 
   @spec extract_page_info(
@@ -447,10 +401,8 @@ defmodule PdfExtractor.PdfPlumber do
         ) ::
           %{PdfExtractor.page() => PdfExtractor.page_info()}
   def extract_page_info(file_path, pages, options) when is_integer(pages) or is_list(pages) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    "file_path.decode('utf-8')"
-    |> extract(%{"file_path" => file_path}, page_numbers, areas, "extract_page_info", options)
+    file_path
+    |> from_file(pages, "extract_page_info", options)
     |> decode_pages(&decode_page_info/1)
   end
 
@@ -461,47 +413,34 @@ defmodule PdfExtractor.PdfPlumber do
         ) ::
           %{PdfExtractor.page() => PdfExtractor.page_info()}
   def extract_page_info_from_binary(binary, pages, options) when is_integer(pages) or is_list(pages) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    "BytesIO(globals().pop('binary'))"
-    |> extract(
-      %{"binary" => binary},
-      page_numbers,
-      areas,
-      "extract_page_info",
-      options
-    )
+    binary
+    |> from_binary(pages, "extract_page_info", options)
     |> decode_pages(&decode_page_info/1)
   end
 
   @spec render_pages(file_path :: String.t(), PdfExtractor.pages(), render_options()) ::
           %{PdfExtractor.page() => binary() | list(binary())}
   def render_pages(file_path, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
-
-    extract(
-      "file_path.decode('utf-8')",
-      %{"file_path" => file_path},
-      page_numbers,
-      areas,
-      "render_page",
-      options
-    )
+    from_file(file_path, pages, "render_page", options)
   end
 
   @spec render_pages_from_binary(binary(), PdfExtractor.pages(), render_options()) ::
           %{PdfExtractor.page() => binary() | list(binary())}
   def render_pages_from_binary(binary, pages, options) do
-    {page_numbers, areas} = normalize_pages(pages)
+    from_binary(binary, pages, "render_page", options)
+  end
 
-    extract(
-      "BytesIO(globals().pop('binary'))",
-      %{"binary" => binary},
-      page_numbers,
-      areas,
-      "render_page",
-      options
-    )
+  # `extractor` names the Python function that reads one page or area.
+  defp from_file(file_path, pages, extractor, options) do
+    {page_numbers, areas} = normalize_pages(pages)
+    bindings = %{"file_path" => file_path}
+    extract("file_path.decode('utf-8')", bindings, page_numbers, areas, extractor, options)
+  end
+
+  defp from_binary(binary, pages, extractor, options) do
+    {page_numbers, areas} = normalize_pages(pages)
+    bindings = %{"binary" => binary}
+    extract("BytesIO(globals().pop('binary'))", bindings, page_numbers, areas, extractor, options)
   end
 
   defp normalize_pages(page_number) when is_integer(page_number), do: {[page_number], %{}}
