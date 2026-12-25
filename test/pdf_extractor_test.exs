@@ -30,6 +30,7 @@ defmodule PdfExtractorTest do
     stop_supervised!(PdfExtractor)
 
     assert {:ok, new_pid} = PdfExtractor.start_link([])
+    stop_on_exit(new_pid)
     assert is_pid(new_pid)
     assert new_pid != pid
   end
@@ -49,7 +50,8 @@ defmodule PdfExtractorTest do
     stop_supervised!(PdfExtractor)
 
     children = [PdfExtractor, {PdfExtractor, name: :second_pdf}]
-    {:ok, supervisor} = Supervisor.start_link(children, strategy: :one_for_one)
+    start = {Supervisor, :start_link, [children, [strategy: :one_for_one]]}
+    supervisor = start_supervised!(%{id: :supervisor, start: start, type: :supervisor})
 
     ids = for {id, _pid, _type, _modules} <- Supervisor.which_children(supervisor), do: id
     assert Enum.sort(ids) == [PdfExtractor, :second_pdf]
@@ -1227,6 +1229,16 @@ defmodule PdfExtractorTest do
 
       assert {:noreply, []} = PdfExtractor.handle_call(request, {self(), make_ref()}, [])
     end
+  end
+
+  # A server linked to the test dies with it, but a moment later. Without this, the next test can
+  # start while the name is still taken.
+  defp stop_on_exit(pid) do
+    on_exit(fn ->
+      monitor = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^monitor, _, _, _}
+    end)
   end
 
   # Sends a message to the test for each call the server makes to the Python bridge.
