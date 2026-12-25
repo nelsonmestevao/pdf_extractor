@@ -11,6 +11,8 @@ defmodule PdfExtractorTest do
 
   @test_file_path "priv/fixtures/fatura.pdf"
   @encrypted_file_path "priv/fixtures/fatura-encrypted.pdf"
+  # What opens the encrypted file.
+  @encrypted_file_unlock "secret"
   # Built by hand: a 612x792 MediaBox with /CropBox [100 100 400 500], so 300x400 points are visible.
   @cropbox_file_path "priv/fixtures/cropbox.pdf"
   # Not the password of any file. The tests look for it in errors and logs.
@@ -571,6 +573,273 @@ defmodule PdfExtractorTest do
     test "returns error for invalid binary without crashing the server", %{pid: pid} do
       assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_words_from_binary("not a pdf")
       assert Process.alive?(pid)
+    end
+  end
+
+  describe "search/4" do
+    test "finds text and the box around it" do
+      assert {:ok, %{0 => [match]}} = PdfExtractor.search(@test_file_path, "Total", 0)
+      assert {:ok, %{0 => words}} = PdfExtractor.extract_words(@test_file_path, 0)
+      word = Enum.find(words, &(&1.text == "Total:"))
+
+      assert %{text: "Total", groups: []} = match
+      assert {match.left, match.top, match.bottom} == {word.left, word.top, word.bottom}
+      assert match.right > match.left and match.right < word.right
+      assert Enum.sort(Map.keys(match)) == [:bottom, :groups, :left, :right, :text, :top]
+    end
+
+    test "searches every page when no pages are given" do
+      assert {:ok, %{0 => [], 1 => matches}} = PdfExtractor.search(@test_file_path, "Seldwyla")
+      assert length(matches) == 4
+      assert PdfExtractor.search(@test_file_path, "Seldwyla", []) == {:ok, %{0 => [], 1 => matches}}
+    end
+
+    test "reads the pattern as plain text by default" do
+      assert {:ok, %{0 => [%{text: "(0%)", groups: []}]}} = PdfExtractor.search(@test_file_path, "(0%)", 0)
+      assert PdfExtractor.search(@test_file_path, "T.tal", 0) == {:ok, %{0 => []}}
+      assert PdfExtractor.search(@test_file_path, "[", 0) == {:ok, %{0 => []}}
+    end
+
+    test "reads the pattern as a regular expression with regex: true" do
+      assert {:ok, %{0 => [%{text: "0%", groups: ["0%"]}]}} =
+               PdfExtractor.search(@test_file_path, "(0%)", 0, regex: true)
+
+      assert {:ok, %{0 => [%{text: "Data: Jun 21", groups: ["Jun", "21"]}]}} =
+               PdfExtractor.search(@test_file_path, ~S"Data: (\w+) (\d+)", 0, regex: true)
+    end
+
+    test "gives nil for a group that did not take part in the match" do
+      assert {:ok, %{0 => [first | _] = matches}} =
+               PdfExtractor.search(@test_file_path, "(Trabalho)|(Mais)", 0, regex: true)
+
+      assert first.groups == ["Trabalho", nil]
+      assert Enum.map(matches, & &1.groups) == [["Trabalho", nil], [nil, "Mais"]]
+    end
+
+    test "ignores case with case_sensitive: false" do
+      texts = fn opts ->
+        assert {:ok, %{0 => matches}} = PdfExtractor.search(@test_file_path, "total", 0, opts)
+        Enum.map(matches, & &1.text)
+      end
+
+      assert texts.([]) == ["total"]
+      assert texts.(case_sensitive: false) == ["total", "Total"]
+      assert texts.(case_sensitive: false, regex: true) == ["total", "Total"]
+    end
+
+    test "returns the text and box of one group with :main_group" do
+      assert {:ok, %{0 => [whole]}} =
+               PdfExtractor.search(@test_file_path, ~S"Total: (\S+ \S+)", 0, regex: true)
+
+      assert {:ok, %{0 => [amount]}} =
+               PdfExtractor.search(@test_file_path, ~S"Total: (\S+ \S+)", 0, regex: true, main_group: 1)
+
+      assert {whole.text, amount.text} == {"Total: 1 525,59", "1 525,59"}
+      assert amount.groups == ["1 525,59"]
+      assert amount.left > whole.left and amount.right == whole.right
+    end
+
+    test "returns an error for a group that the pattern does not have", %{pid: pid} do
+      assert {:error, %Pythonx.Error{}} =
+               PdfExtractor.search(@test_file_path, "Total", 0, regex: true, main_group: 1)
+
+      assert Process.alive?(pid)
+    end
+
+    test "returns an error for a pattern that is not a regular expression", %{pid: pid} do
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.search(@test_file_path, "[", 0, regex: true)
+      assert Process.alive?(pid)
+      assert {:ok, %{0 => [_match]}} = PdfExtractor.search(@test_file_path, "Total", 0)
+    end
+
+    test "matches the start of each line with the multiline flag in the pattern" do
+      texts = fn pattern ->
+        assert {:ok, %{0 => matches}} = PdfExtractor.search(@test_file_path, pattern, 0, regex: true)
+        Enum.map(matches, & &1.text)
+      end
+
+      assert texts.("^Total: .+$") == []
+      assert texts.("(?m)^Total: .+$") == ["Total: 1 525,59 €"]
+      assert texts.("^Text") == ["Text"]
+    end
+
+    test "skips empty matches" do
+      assert PdfExtractor.search(@test_file_path, "", 0) == {:ok, %{0 => []}}
+      assert PdfExtractor.search(@test_file_path, " ", 0) == {:ok, %{0 => []}}
+
+      assert {:ok, %{0 => matches}} = PdfExtractor.search(@test_file_path, "x*", 0, regex: true)
+      assert Enum.map(matches, & &1.text) == ["x", "x", "x"]
+    end
+
+    test "matches text with characters outside ASCII" do
+      assert {:ok, %{1 => [%{text: "Söhne"} | _]}} = PdfExtractor.search(@test_file_path, "Söhne", 1)
+      assert {:ok, %{0 => [%{text: "25,59 €"} | _]}} = PdfExtractor.search(@test_file_path, "25,59 €", 0)
+    end
+
+    test "searches only inside the areas" do
+      area = {0, 180, 612, 260}
+      assert {:ok, %{0 => [in_area]}} = PdfExtractor.search(@test_file_path, "Quantia", %{0 => area})
+      assert {:ok, %{0 => [in_page]}} = PdfExtractor.search(@test_file_path, "Quantia", 0)
+      assert in_area == in_page
+
+      assert PdfExtractor.search(@test_file_path, "Total", %{0 => area}) == {:ok, %{0 => []}}
+
+      assert PdfExtractor.search(@test_file_path, "Quantia", %{0 => [area, {0, 0, 612, 100}, area]}) ==
+               {:ok, %{0 => [[in_area], [], [in_area]]}}
+    end
+
+    test "matches text that spans words, with single spaces between them" do
+      assert {:ok, %{0 => [match]}} = PdfExtractor.search(@test_file_path, "Elixir Company", 0)
+      assert match.text == "Elixir Company"
+    end
+
+    test "raises for a pattern that is not a string" do
+      for pattern <- [~r/Total/, :total, nil, ~c"Total", <<255>>] do
+        assert_raise ArgumentError, "expected the pattern to be a string", fn ->
+          PdfExtractor.search(@test_file_path, pattern, 0)
+        end
+      end
+    end
+
+    test "raises for invalid options" do
+      for {opts, message} <- [
+            {[regex: 1], ~r/expected :regex to be a boolean, got: 1/},
+            {[case_sensitive: nil], ~r/expected :case_sensitive to be a boolean, got: nil/},
+            {[main_group: -1], ~r/expected :main_group to be an integer of zero or more, got: -1/},
+            {[main_group: 1.0], ~r/expected :main_group to be an integer of zero or more, got: 1.0/},
+            {[layout: true], ~r/unknown keys \[:layout\]/}
+          ] do
+        assert_raise ArgumentError, message, fn ->
+          PdfExtractor.search(@test_file_path, "Total", 0, opts)
+        end
+      end
+    end
+
+    test "pages outside the range are just ignored" do
+      assert PdfExtractor.search(@test_file_path, "Total", [999]) == {:ok, %{}}
+    end
+
+    test "returns error for non-existent file" do
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.search("non_existent_file.pdf", "Total")
+    end
+
+    test "opens an encrypted file with its password" do
+      opts = [password: @encrypted_file_unlock]
+
+      assert PdfExtractor.search(@encrypted_file_path, "Total", 0, opts) ==
+               PdfExtractor.search(@test_file_path, "Total", 0)
+
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.search(@encrypted_file_path, "Total", 0)
+    end
+  end
+
+  describe "search_from_binary/4" do
+    setup do
+      [test_file_binary_content: File.read!(@test_file_path)]
+    end
+
+    test "gives the same matches as the file version", %{test_file_binary_content: content} do
+      for {pattern, pages, opts} <- [
+            {"Seldwyla", [], []},
+            {"total", 0, [case_sensitive: false]},
+            {~S"Total: (\S+ \S+)", %{0 => [{0, 300, 612, 400}]}, [regex: true, main_group: 1]}
+          ] do
+        assert {:ok, by_page} = PdfExtractor.search_from_binary(content, pattern, pages, opts)
+        assert by_page != %{}
+        assert PdfExtractor.search(@test_file_path, pattern, pages, opts) == {:ok, by_page}
+      end
+    end
+
+    test "returns error for a binary that is not a PDF" do
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.search_from_binary("not a pdf", "Total")
+    end
+  end
+
+  describe "extract_text_lines/3" do
+    test "returns each line of text with its box" do
+      assert {:ok, %{0 => [first, second | _] = lines}} = PdfExtractor.extract_text_lines(@test_file_path, 0)
+
+      assert first == %{
+               text: "Text Example Bill FATURA",
+               left: 48.0,
+               top: 26.64224999999999,
+               right: 575.06971875,
+               bottom: 55.52025000000003
+             }
+
+      assert second.text == "# 2025010002"
+      assert length(lines) == 12
+    end
+
+    test "has the same lines as extract_text/3" do
+      assert {:ok, lines} = PdfExtractor.extract_text_lines(@test_file_path)
+      assert Map.keys(lines) == [0, 1]
+
+      for {page, text} <- @test_file_content do
+        assert Enum.map_join(lines[page], "\n", & &1.text) == text
+      end
+    end
+
+    test "keeps the gaps inside a line with layout: true" do
+      assert {:ok, %{0 => [first | _]}} = PdfExtractor.extract_text_lines(@test_file_path, 0, layout: true)
+      assert first.text == "Text Example Bill                                        FATURA"
+      assert {first.left, first.right} == {48.0, 575.06971875}
+    end
+
+    test "keeps the spaces around a line with strip: false" do
+      assert {:ok, %{0 => [first | _]}} =
+               PdfExtractor.extract_text_lines(@test_file_path, 0, layout: true, strip: false)
+
+      assert first.text ==
+               "       Text Example Bill                                        FATURA              "
+
+      assert {first.left, first.right} == {48.0, 575.06971875}
+    end
+
+    test "returns the lines inside each area" do
+      area = {0, 180, 612, 260}
+      assert {:ok, %{0 => lines}} = PdfExtractor.extract_text_lines(@test_file_path, %{0 => area})
+
+      assert Enum.map(lines, & &1.text) == [
+               "Item Quantidade Avaliar Quantia",
+               "Trabalho 1 1 500,00 € 1 500,00 €",
+               "Mais trabalho 1 25,59 € 25,59 €"
+             ]
+
+      assert PdfExtractor.extract_text_lines(@test_file_path, %{0 => [area, {0, 700, 612, 792}]}) ==
+               {:ok, %{0 => [lines, []]}}
+    end
+
+    test "raises for invalid options" do
+      for {opts, message} <- [
+            {[layout: 1], ~r/expected :layout to be a boolean, got: 1/},
+            {[strip: "no"], ~r/expected :strip to be a boolean, got: "no"/},
+            {[regex: true], ~r/unknown keys \[:regex\]/}
+          ] do
+        assert_raise ArgumentError, message, fn ->
+          PdfExtractor.extract_text_lines(@test_file_path, 0, opts)
+        end
+      end
+    end
+
+    test "pages outside the range are just ignored" do
+      assert PdfExtractor.extract_text_lines(@test_file_path, [999]) == {:ok, %{}}
+    end
+
+    test "returns error for invalid pages without crashing the server", %{pid: pid} do
+      assert {:error, %FunctionClauseError{}} = PdfExtractor.extract_text_lines(@test_file_path, "0")
+      assert Process.alive?(pid)
+    end
+  end
+
+  describe "extract_text_lines_from_binary/3" do
+    test "gives the same lines as the file version" do
+      content = File.read!(@test_file_path)
+
+      for {pages, opts} <- [{[], []}, {0, [layout: true, strip: false]}, {%{0 => {0, 180, 612, 260}}, []}] do
+        assert {:ok, by_page} = PdfExtractor.extract_text_lines_from_binary(content, pages, opts)
+        assert PdfExtractor.extract_text_lines(@test_file_path, pages, opts) == {:ok, by_page}
+      end
     end
   end
 

@@ -229,6 +229,26 @@ defmodule PdfExtractor.PdfPlumber do
           for word in page.extract_words()
       ])
 
+  def search(page, options):
+      matches = page.search(
+          options["pattern"].decode("utf-8"),
+          regex=options["regex"],
+          case=options["case_sensitive"],
+          main_group=options["main_group"],
+          return_chars=False,
+      )
+      return encode_term([
+          (match["text"], *box((match["x0"], match["top"], match["x1"], match["bottom"])), list(match["groups"]))
+          for match in matches
+      ])
+
+  def extract_text_lines(page, options):
+      lines = page.extract_text_lines(layout=options["layout"], strip=options["strip"], return_chars=False)
+      return encode_term([
+          (line["text"], *box((line["x0"], line["top"], line["x1"], line["bottom"])))
+          for line in lines
+      ])
+
   def font_name(name):
       # Embedded fonts carry a subset tag, such as "ABCDEF+Helvetica-Bold".
       return re.sub(r"^[A-Z]{6}[+]", "", name)
@@ -351,6 +371,14 @@ defmodule PdfExtractor.PdfPlumber do
           password: String.t() | nil
         }
   @type text_options :: %{layout: boolean(), password: String.t() | nil}
+  @type search_options :: %{
+          pattern: String.t(),
+          regex: boolean(),
+          case_sensitive: boolean(),
+          main_group: non_neg_integer(),
+          password: String.t() | nil
+        }
+  @type text_line_options :: %{layout: boolean(), strip: boolean(), password: String.t() | nil}
   @type table_options :: %{
           settings: %{optional(atom()) => atom() | number() | [number()]},
           cells: boolean(),
@@ -385,6 +413,38 @@ defmodule PdfExtractor.PdfPlumber do
           %{PdfExtractor.page() => list(PdfExtractor.word()) | list(list(PdfExtractor.word()))}
   def extract_words_from_binary(binary, pages, options) do
     binary |> from_binary(pages, "extract_words", options) |> decode_pages(&decode_word/1)
+  end
+
+  @spec search(file_path :: String.t(), PdfExtractor.pages(), search_options()) ::
+          %{PdfExtractor.page() => list(PdfExtractor.match()) | list(list(PdfExtractor.match()))}
+  def search(file_path, pages, options) do
+    file_path |> from_file(pages, "search", options) |> decode_pages(&decode_match/1)
+  end
+
+  @spec search_from_binary(binary(), PdfExtractor.pages(), search_options()) ::
+          %{PdfExtractor.page() => list(PdfExtractor.match()) | list(list(PdfExtractor.match()))}
+  def search_from_binary(binary, pages, options) do
+    binary |> from_binary(pages, "search", options) |> decode_pages(&decode_match/1)
+  end
+
+  @spec extract_text_lines(file_path :: String.t(), PdfExtractor.pages(), text_line_options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.text_line()) | list(list(PdfExtractor.text_line()))
+          }
+  def extract_text_lines(file_path, pages, options) do
+    file_path
+    |> from_file(pages, "extract_text_lines", options)
+    |> decode_pages(&decode_text_line/1)
+  end
+
+  @spec extract_text_lines_from_binary(binary(), PdfExtractor.pages(), text_line_options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.text_line()) | list(list(PdfExtractor.text_line()))
+          }
+  def extract_text_lines_from_binary(binary, pages, options) do
+    binary
+    |> from_binary(pages, "extract_text_lines", options)
+    |> decode_pages(&decode_text_line/1)
   end
 
   @spec extract_tables(file_path :: String.t(), PdfExtractor.pages(), table_options()) ::
@@ -506,6 +566,14 @@ defmodule PdfExtractor.PdfPlumber do
       font_name: font_name,
       font_size: font_size
     }
+  end
+
+  defp decode_match({text, left, top, right, bottom, groups}) do
+    %{text: text, left: left, top: top, right: right, bottom: bottom, groups: groups}
+  end
+
+  defp decode_text_line({text, left, top, right, bottom}) do
+    %{text: text, left: left, top: top, right: right, bottom: bottom}
   end
 
   defp decode_table({rows, left, top, right, bottom}) do
