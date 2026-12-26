@@ -1,0 +1,90 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 8 0 R /Lang (en-US) >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 7 0 R >> >> /StructParents 0 >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> /StructParents 1 >>
+endobj
+5 0 obj
+<< /Length 340 >>
+stream
+/H1 <</MCID 0>> BDC BT /F1 18 Tf 72 720 Td (Annual report) Tj ET EMC
+/P <</MCID 1>> BDC BT /F1 12 Tf 72 690 Td (Sales grew in every region.) Tj ET EMC
+/Figure <</MCID 2>> BDC 0.2 0.4 0.8 rg 72 600 100 60 re f EMC
+/P <</MCID 3>> BDC BT /F1 12 Tf 72 570 Td (Costs stayed flat.) Tj ET EMC
+/Artifact BMC BT /F1 9 Tf 72 40 Td (Page 1) Tj ET EMC
+
+endstream
+endobj
+6 0 obj
+<< /Length 145 >>
+stream
+/H2 <</MCID 0>> BDC BT /F1 14 Tf 72 720 Td (Outlook) Tj ET EMC
+/P <</MCID 1>> BDC BT /F1 12 Tf 72 690 Td (We expect more of the same.) Tj ET EMC
+
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+8 0 obj
+<< /Type /StructTreeRoot /K [9 0 R] /ParentTree 10 0 R >>
+endobj
+9 0 obj
+<< /Type /StructElem /S /Document /P 8 0 R /K [11 0 R 12 0 R 13 0 R 14 0 R 16 0 R 17 0 R] >>
+endobj
+10 0 obj
+<< /Nums [0 [11 0 R 12 0 R 13 0 R 15 0 R] 1 [16 0 R 17 0 R]] >>
+endobj
+11 0 obj
+<< /Type /StructElem /S /H1 /P 9 0 R /Pg 3 0 R /K 0 /T (Title) >>
+endobj
+12 0 obj
+<< /Type /StructElem /S /P /P 9 0 R /Pg 3 0 R /K 1 >>
+endobj
+13 0 obj
+<< /Type /StructElem /S /Figure /P 9 0 R /Pg 3 0 R /K 2 /Alt (A blue box that stands for a chart) >>
+endobj
+14 0 obj
+<< /Type /StructElem /S /Sect /P 9 0 R /K [15 0 R] >>
+endobj
+15 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 3 0 R /K 3 /Lang (en-GB) /ActualText (Costs did not change.) >>
+endobj
+16 0 obj
+<< /Type /StructElem /S /H2 /P 9 0 R /Pg 4 0 R /K 0 /ID (outlook) >>
+endobj
+17 0 obj
+<< /Type /StructElem /S /P /P 9 0 R /Pg 4 0 R /K 1 >>
+endobj
+xref
+0 18
+0000000000 65535 f 
+0000000009 00000 n 
+0000000123 00000 n 
+0000000186 00000 n 
+0000000329 00000 n 
+0000000472 00000 n 
+0000000863 00000 n 
+0000001059 00000 n 
+0000001156 00000 n 
+0000001229 00000 n 
+0000001337 00000 n 
+0000001417 00000 n 
+0000001499 00000 n 
+0000001569 00000 n 
+0000001686 00000 n 
+0000001756 00000 n 
+0000001877 00000 n 
+0000001962 00000 n 
+trailer
+<< /Size 18 /Root 1 0 R >>
+startxref
+2032
+%%EOF

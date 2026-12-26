@@ -20,9 +20,10 @@ binary and choose whole pages or a specific area.
 - Single characters with their fonts and colors
 - Images with their positions and pixel sizes
 - Drawn lines, rectangles and curves
+- The headings, paragraphs and figures of tagged PDFs
 - Page sizes, edges and rotations
 - Document metadata such as the author and creation date
-- PNG images of pages or areas
+- PNG images of pages or areas, also with the borders the table finder sees
 
 ## Requirements
 
@@ -93,6 +94,7 @@ The last line shows the PNG signature. Use `File.write!/2` to save `png`.
 - [Tables](guides/tables.md)
 - [Links and annotations](guides/links-and-annotations.md)
 - [Characters, images and shapes](guides/characters-images-and-shapes.md)
+- [Tagged PDFs](guides/tagged-pdfs.md)
 - [Rendering](guides/rendering.md)
 - [Errors and timeouts](guides/errors-and-timeouts.md)
 - [Deployment](guides/deployment.md)

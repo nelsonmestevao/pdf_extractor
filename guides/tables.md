@@ -116,7 +116,8 @@ items.rows
 ```
 
 Check the values before you use them. Here the inferred borders split
-the first price and the row total. For invoices with this layout, read
+the first price and the row total. To see where the borders fall, draw
+them with [`PdfExtractor.render_table_finder/3`](rendering.md#see-what-the-table-finder-sees). For invoices with this layout, read
 the last column on its own to keep both amounts intact.
 
 ```elixir
