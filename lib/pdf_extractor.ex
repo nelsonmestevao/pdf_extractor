@@ -10,6 +10,25 @@ defmodule PdfExtractor do
   @external_resource "README.md"
 
   @default_timeout 5_000
+  @repair_settings [:default, :prepress, :printer, :ebook, :screen]
+  @unicode_forms [:nfc, :nfd, :nfkc, :nfkd]
+  @area_modes [:within, :crop, :outside]
+  # Every function takes the repair options. The ones that read characters take the reading
+  # options, and the ones that take areas, but do not draw them, take the area options.
+  @repair_defaults [repair: false, repair_setting: :default, gs_path: nil]
+  @reading_defaults [unicode_norm: nil, dedupe_chars: false, dedupe_tolerance: nil]
+  @area_defaults [area_mode: :within]
+  # How pdfminer groups characters into lines and lines into boxes.
+  @layout_analysis [
+    line_overlap: :distance,
+    char_margin: :distance,
+    line_margin: :distance,
+    word_margin: :distance,
+    boxes_flow: :flow,
+    detect_vertical: :boolean,
+    all_texts: :boolean
+  ]
+
   @directions [:ttb, :btt, :ltr, :rtl]
   # How pdfplumber groups characters into words, and the type of each setting. `nil` leaves the
   # default of pdfplumber in place.
@@ -94,12 +113,21 @@ defmodule PdfExtractor do
                     color: :boolean,
                     direction: :boolean,
                     cells: :boolean,
+                    repair: :boolean,
+                    repair_setting: {:one_of, @repair_settings},
+                    gs_path: :string,
+                    unicode_norm: {:one_of, @unicode_forms},
+                    dedupe_chars: :boolean,
+                    dedupe_tolerance: :distance,
+                    area_mode: {:one_of, @area_modes},
+                    strict: :boolean,
                     antialias: :boolean,
                     width: :positive_integer,
                     resolution: :positive_number,
                     vertical_strategy: {:one_of, @table_strategies},
                     horizontal_strategy: {:one_of, @table_strategies}
                   ] ++
+                    @layout_analysis ++
                     @word_settings ++
                     @layout_settings ++
                     @layout_sizes ++
@@ -175,6 +203,20 @@ defmodule PdfExtractor do
           stroke_color: color(),
           mcid: non_neg_integer() | nil,
           tag: String.t() | nil
+        }
+
+  @typedoc """
+  A block of text that the layout analysis found, such as a paragraph: its lines joined by line
+  breaks, and the edges of the box around it in PDF points. `:vertical` is `true` for a block of
+  text that runs down the page.
+  """
+  @type text_box :: %{
+          text: String.t(),
+          left: float(),
+          right: float(),
+          top: float(),
+          bottom: float(),
+          vertical: boolean()
         }
 
   @typedoc """
@@ -310,7 +352,36 @@ defmodule PdfExtractor do
 
   @typedoc "An option that every extraction function accepts."
   @type option ::
-          {:timeout, timeout()} | {:name, GenServer.server()} | {:password, String.t() | nil}
+          {:timeout, timeout()}
+          | {:name, GenServer.server()}
+          | {:password, String.t() | nil}
+          | {:repair, boolean()}
+          | {:repair_setting, :default | :prepress | :printer | :ebook | :screen}
+          | {:gs_path, String.t() | nil}
+
+  @typedoc """
+  An option of the functions that read characters. See the reading options of `extract_text/3`.
+  """
+  @type reading_option ::
+          {:unicode_norm, :nfc | :nfd | :nfkc | :nfkd | nil}
+          | {:dedupe_chars, boolean()}
+          | {:dedupe_tolerance, number() | nil}
+
+  @typedoc "How an area picks its content. See the area modes of `extract_text/3`."
+  @type area_option :: {:area_mode, :within | :crop | :outside}
+
+  @typedoc "An option of `extract_text_boxes/3` and `extract_text_boxes_from_binary/3`."
+  @type text_box_option ::
+          option()
+          | area_option()
+          | {:unicode_norm, :nfc | :nfd | :nfkc | :nfkd | nil}
+          | {:line_overlap, number() | nil}
+          | {:char_margin, number() | nil}
+          | {:line_margin, number() | nil}
+          | {:word_margin, number() | nil}
+          | {:boxes_flow, number() | false | nil}
+          | {:detect_vertical, boolean() | nil}
+          | {:all_texts, boolean() | nil}
 
   @typedoc """
   An option that changes how characters are grouped into words. `nil` keeps the default. See the
@@ -348,7 +419,12 @@ defmodule PdfExtractor do
           | {:char_dir_render, direction() | nil}
 
   @typedoc "An option of `extract_text/3` and `extract_text_from_binary/3`."
-  @type text_option :: option() | word_grouping_option() | text_layout_option()
+  @type text_option ::
+          option()
+          | reading_option()
+          | area_option()
+          | word_grouping_option()
+          | text_layout_option()
 
   @typedoc "An option of `search/4` and `search_from_binary/4`."
   @type search_option ::
@@ -356,12 +432,19 @@ defmodule PdfExtractor do
           | {:regex, boolean()}
           | {:case_sensitive, boolean()}
           | {:main_group, non_neg_integer()}
+          | reading_option()
+          | area_option()
           | word_grouping_option()
           | text_layout_option()
 
   @typedoc "An option of `extract_text_lines/3` and `extract_text_lines_from_binary/3`."
   @type text_line_option ::
-          option() | {:strip, boolean()} | word_grouping_option() | text_layout_option()
+          option()
+          | {:strip, boolean()}
+          | reading_option()
+          | area_option()
+          | word_grouping_option()
+          | text_layout_option()
 
   @typedoc "An option of `extract_words/3` and `extract_words_from_binary/3`."
   @type word_option ::
@@ -369,6 +452,8 @@ defmodule PdfExtractor do
           | {:font, boolean()}
           | {:color, boolean()}
           | {:direction, boolean()}
+          | reading_option()
+          | area_option()
           | word_grouping_option()
 
   @typedoc """
@@ -407,6 +492,8 @@ defmodule PdfExtractor do
           | {:min_words_horizontal, non_neg_integer() | nil}
           | {table_tolerance(), number() | nil}
           | table_text_option()
+          | reading_option()
+          | area_option()
           | {:cells, boolean()}
 
   @typedoc "An option of `render_pages/3` and `render_pages_from_binary/3`."
@@ -516,6 +603,58 @@ defmodule PdfExtractor do
     that is still queued when its time runs out, unless it comes from
     another node. It finishes a request that has already started.
   - `:password` takes the password as a string. It defaults to `nil`.
+
+  ## Repair options
+
+  All functions take these options too.
+
+  - `:repair` runs the PDF through [Ghostscript](https://www.ghostscript.com)
+    first when `true`, and reads the copy that it writes. This can fix a
+    file that is damaged or that pdfplumber cannot read. It defaults to
+    `false`.
+  - `:repair_setting` picks the Ghostscript preset that writes the copy:
+    `:default`, `:prepress`, `:printer`, `:ebook` or `:screen`. The last
+    two shrink images. It defaults to `:default`.
+  - `:gs_path` is the path of the Ghostscript program. It defaults to
+    the `gs` on the `PATH` of the server.
+
+  A repair needs Ghostscript on the machine. Without it, the call returns
+  `{:error, %Pythonx.Error{}}`. It is slow, because Ghostscript reads and
+  writes the whole document for each call. Ghostscript runs as its own
+  program, so the `:max_stream_bytes` limit does not cover what it reads.
+  It gets the `:password` on its command line, where other users of the
+  machine may see it.
+
+  ## Reading options
+
+  The functions that read characters take these options: the text, word,
+  search, text line, character and table functions.
+
+  - `:unicode_norm` rewrites each character in a Unicode normal form:
+    `:nfc`, `:nfd`, `:nfkc` or `:nfkd`. The last two also turn
+    look-alike characters into plain ones, such as `ﬁ` into `fi` and `¼`
+    into `1⁄4`. It defaults to `nil`, which keeps the characters of the
+    PDF.
+  - `:dedupe_chars` drops a character that is drawn again on top of
+    itself when `true`. Some PDFs do this to make text look bold, which
+    gives text such as `"BBoolldd"`. It defaults to `false`.
+  - `:dedupe_tolerance` is how far apart, in PDF points, two such
+    characters can be. It defaults to `1` and only matters with
+    `dedupe_chars: true`.
+
+  ## Area modes
+
+  The functions that take areas, apart from `render_pages/3`, take
+  `:area_mode`. It sets what an area picks.
+
+  - `:within`, the default, keeps what fits fully inside the area.
+  - `:crop` also keeps what the edge of the area cuts through, and cuts
+    its box to the area. A word that is half inside gives the characters
+    that touch the area.
+  - `:outside` keeps what lies fully outside the area. Use it to read a
+    page without one part, such as a stamp or a side note. What the edge
+    of the area cuts through is left out, so a word on the edge keeps
+    only the characters that are clear of it.
 
   ## Word options
 
@@ -1135,6 +1274,120 @@ defmodule PdfExtractor do
     call(name, :extract_words_from_binary, [binary, pages, word_options(opts)], timeout)
   end
 
+  @doc ~S"""
+  Reads the blocks of text of a PDF file, such as paragraphs, and returns `{:ok, by_page}`.
+
+  Each page number maps to a list of text boxes. A list of areas gives
+  one list per area, with the boxes that are fully inside it. A page or
+  area with none gives `[]`.
+
+  This runs the layout analysis of pdfminer. It groups characters into
+  lines and lines that sit close together into boxes, then puts the
+  boxes in reading order. On a page with columns, the boxes of one
+  column come before those of the next. `extract_text/3` reads straight
+  across the page instead.
+
+  Each box is a map with these keys.
+
+  - `:text` is the text of the box, with a line break between its lines.
+  - `:left`, `:top`, `:right` and `:bottom` are the edges of the box in
+    PDF points.
+  - `:vertical` is `true` for a box of text that runs down the page.
+    Such boxes are only found with `detect_vertical: true`, and come
+    after the others.
+
+  ## Layout analysis options
+
+  Leave an option out or pass `nil` to keep its default. The margins are
+  shares of the size of a character, so they follow the size of the text.
+
+  - `:line_margin` is how far apart two lines of one box can be. It
+    defaults to `0.5`. Raise it to join paragraphs, lower it to split
+    them.
+  - `:char_margin` is how far apart two characters of one line can be.
+    It defaults to `2.0`. Lower it to keep columns that sit close
+    together apart.
+  - `:word_margin` is the gap from which a space is put between two
+    characters. It defaults to `0.1`.
+  - `:line_overlap` is how much two characters must overlap in height
+    to be on one line. It defaults to `0.5`.
+  - `:boxes_flow` sets how the boxes are ordered, from `-1.0`, by
+    their horizontal position only, to `1.0`, by their vertical position
+    only. It defaults to `0.5`. Pass `false` to order them by the corner
+    they start at, from the top of the page down.
+  - `:detect_vertical` also looks for text that runs down the page
+    when `true`. It defaults to `false`.
+  - `:all_texts` also analyses the text inside figures when `true`.
+    It defaults to `false`.
+
+  The function also takes `:unicode_norm` and `:area_mode`. See
+  `extract_text/3` for these, and for pages, areas, shared options and
+  errors. Values of the wrong type raise `ArgumentError`.
+
+  ## Examples
+
+    Read the first paragraphs of a page.
+
+      iex> {:ok, %{5 => boxes}} =
+      ...>   PdfExtractor.extract_text_boxes("priv/fixtures/frankenstein-mary-shelley.pdf", 5)
+      ...>
+      ...> length(boxes)
+      5
+      iex> boxes |> hd() |> Map.fetch!(:text) |> String.slice(0, 44)
+      "Everything must have a beginning, to speak i"
+
+    Join the lines that sit close together into one box.
+
+      iex> area = %{0 => {0, 110, 300, 160}}
+      ...> {:ok, %{0 => boxes}} = PdfExtractor.extract_text_boxes("priv/fixtures/fatura.pdf", area)
+      ...> Enum.map(boxes, & &1.text)
+      ["Projeto de lei para:", "Elixir Company"]
+      iex> {:ok, %{0 => [box]}} =
+      ...>   PdfExtractor.extract_text_boxes("priv/fixtures/fatura.pdf", area, line_margin: 1)
+      ...>
+      ...> box
+      %{
+        text: "Projeto de lei para:\nElixir Company",
+        left: 48.0,
+        top: 124.14224999999999,
+        right: 130.191,
+        bottom: 149.64225,
+        vertical: false
+      }
+
+  """
+  @spec extract_text_boxes(file_path :: String.t(), pages(), [text_box_option()]) ::
+          result([text_box()])
+  def extract_text_boxes(file_path, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_text_box_opts!(opts)
+    call(name, :extract_text_boxes, [file_path, pages, text_box_options(opts)], timeout)
+  end
+
+  @doc """
+  Reads the blocks of text of PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with a list of text box maps per page or one
+  list per area. Returns `{:error, exception}` if the server cannot read
+  the binary or process the selection.
+
+  See `extract_text_boxes/3` for the box fields and options, and
+  `extract_text/3` for pages, areas, shared options and errors.
+
+  ## Examples
+
+      iex> content = File.read!("priv/fixtures/fatura.pdf")
+      ...> {:ok, %{0 => [box | _]}} = PdfExtractor.extract_text_boxes_from_binary(content, 0)
+      ...> box.text
+      "Text Example Bill"
+
+  """
+  @spec extract_text_boxes_from_binary(binary(), pages(), [text_box_option()]) ::
+          result([text_box()])
+  def extract_text_boxes_from_binary(binary, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_text_box_opts!(opts)
+    call(name, :extract_text_boxes_from_binary, [binary, pages, text_box_options(opts)], timeout)
+  end
+
   @doc """
   Reads every character and its position from a PDF file and returns `{:ok, by_page}`.
 
@@ -1198,10 +1451,14 @@ defmodule PdfExtractor do
       }
 
   """
-  @spec extract_chars(file_path :: String.t(), pages(), [option()]) :: result([character()])
+  @spec extract_chars(file_path :: String.t(), pages(), [
+          option() | reading_option() | area_option()
+        ]) :: result([character()])
   def extract_chars(file_path, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    call(name, :extract_chars, [file_path, pages, %{password: password}], timeout)
+    %{timeout: timeout, name: name} =
+      opts = validate_opts!(opts, @reading_defaults ++ @area_defaults)
+
+    call(name, :extract_chars, [file_path, pages, source_options(opts)], timeout)
   end
 
   @doc """
@@ -1222,10 +1479,13 @@ defmodule PdfExtractor do
       {249, "FATU"}
 
   """
-  @spec extract_chars_from_binary(binary(), pages(), [option()]) :: result([character()])
+  @spec extract_chars_from_binary(binary(), pages(), [option() | reading_option() | area_option()]) ::
+          result([character()])
   def extract_chars_from_binary(binary, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    call(name, :extract_chars_from_binary, [binary, pages, %{password: password}], timeout)
+    %{timeout: timeout, name: name} =
+      opts = validate_opts!(opts, @reading_defaults ++ @area_defaults)
+
+    call(name, :extract_chars_from_binary, [binary, pages, source_options(opts)], timeout)
   end
 
   @doc """
@@ -1297,10 +1557,11 @@ defmodule PdfExtractor do
       {170, 135}
 
   """
-  @spec extract_images(file_path :: String.t(), pages(), [option()]) :: result([image()])
+  @spec extract_images(file_path :: String.t(), pages(), [option() | area_option()]) ::
+          result([image()])
   def extract_images(file_path, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    call(name, :extract_images, [file_path, pages, %{password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, @area_defaults)
+    call(name, :extract_images, [file_path, pages, source_options(opts)], timeout)
   end
 
   @doc """
@@ -1321,10 +1582,11 @@ defmodule PdfExtractor do
       {"X5", 170, 135}
 
   """
-  @spec extract_images_from_binary(binary(), pages(), [option()]) :: result([image()])
+  @spec extract_images_from_binary(binary(), pages(), [option() | area_option()]) ::
+          result([image()])
   def extract_images_from_binary(binary, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    call(name, :extract_images_from_binary, [binary, pages, %{password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, @area_defaults)
+    call(name, :extract_images_from_binary, [binary, pages, source_options(opts)], timeout)
   end
 
   @doc """
@@ -1388,10 +1650,11 @@ defmodule PdfExtractor do
       }
 
   """
-  @spec extract_shapes(file_path :: String.t(), pages(), [option()]) :: result([shape()])
+  @spec extract_shapes(file_path :: String.t(), pages(), [option() | area_option()]) ::
+          result([shape()])
   def extract_shapes(file_path, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    call(name, :extract_shapes, [file_path, pages, %{password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, @area_defaults)
+    call(name, :extract_shapes, [file_path, pages, source_options(opts)], timeout)
   end
 
   @doc """
@@ -1412,10 +1675,11 @@ defmodule PdfExtractor do
       %{curve: 2, line: 2, rect: 735}
 
   """
-  @spec extract_shapes_from_binary(binary(), pages(), [option()]) :: result([shape()])
+  @spec extract_shapes_from_binary(binary(), pages(), [option() | area_option()]) ::
+          result([shape()])
   def extract_shapes_from_binary(binary, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    call(name, :extract_shapes_from_binary, [binary, pages, %{password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, @area_defaults)
+    call(name, :extract_shapes_from_binary, [binary, pages, source_options(opts)], timeout)
   end
 
   @doc """
@@ -1467,11 +1731,11 @@ defmodule PdfExtractor do
       %{"Highlight" => 1, "Link" => 3, "Text" => 1}
 
   """
-  @spec extract_annotations(file_path :: String.t(), pages(), [option()]) ::
+  @spec extract_annotations(file_path :: String.t(), pages(), [option() | area_option()]) ::
           result([annotation()])
   def extract_annotations(file_path, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    call(name, :extract_annotations, [file_path, pages, %{password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, @area_defaults)
+    call(name, :extract_annotations, [file_path, pages, source_options(opts)], timeout)
   end
 
   @doc """
@@ -1492,10 +1756,11 @@ defmodule PdfExtractor do
       {"Link", "https://github.com/nelsonmestevao/pdf_extractor"}
 
   """
-  @spec extract_annotations_from_binary(binary(), pages(), [option()]) :: result([annotation()])
+  @spec extract_annotations_from_binary(binary(), pages(), [option() | area_option()]) ::
+          result([annotation()])
   def extract_annotations_from_binary(binary, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    call(name, :extract_annotations_from_binary, [binary, pages, %{password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, @area_defaults)
+    call(name, :extract_annotations_from_binary, [binary, pages, source_options(opts)], timeout)
   end
 
   @doc """
@@ -1538,10 +1803,11 @@ defmodule PdfExtractor do
       {:ok, %{0 => "Read the docs"}}
 
   """
-  @spec extract_hyperlinks(file_path :: String.t(), pages(), [option()]) :: result([annotation()])
+  @spec extract_hyperlinks(file_path :: String.t(), pages(), [option() | area_option()]) ::
+          result([annotation()])
   def extract_hyperlinks(file_path, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    call(name, :extract_hyperlinks, [file_path, pages, %{password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, @area_defaults)
+    call(name, :extract_hyperlinks, [file_path, pages, source_options(opts)], timeout)
   end
 
   @doc """
@@ -1562,10 +1828,11 @@ defmodule PdfExtractor do
       "https://github.com/nelsonmestevao/pdf_extractor"
 
   """
-  @spec extract_hyperlinks_from_binary(binary(), pages(), [option()]) :: result([annotation()])
+  @spec extract_hyperlinks_from_binary(binary(), pages(), [option() | area_option()]) ::
+          result([annotation()])
   def extract_hyperlinks_from_binary(binary, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    call(name, :extract_hyperlinks_from_binary, [binary, pages, %{password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, @area_defaults)
+    call(name, :extract_hyperlinks_from_binary, [binary, pages, source_options(opts)], timeout)
   end
 
   @doc """
@@ -1847,8 +2114,8 @@ defmodule PdfExtractor do
   @spec extract_page_info(file_path :: String.t(), page() | [page()], [option()]) ::
           {:ok, %{optional(page()) => page_info()}} | {:error, Exception.t()}
   def extract_page_info(file_path, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    call(name, :extract_page_info, [file_path, pages, %{password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts)
+    call(name, :extract_page_info, [file_path, pages, source_options(opts)], timeout)
   end
 
   @doc """
@@ -1882,9 +2149,8 @@ defmodule PdfExtractor do
   @spec extract_page_info_from_binary(binary(), page() | [page()], [option()]) ::
           {:ok, %{optional(page()) => page_info()}} | {:error, Exception.t()}
   def extract_page_info_from_binary(binary, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-
-    call(name, :extract_page_info_from_binary, [binary, pages, %{password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts)
+    call(name, :extract_page_info_from_binary, [binary, pages, source_options(opts)], timeout)
   end
 
   @doc """
@@ -1939,7 +2205,10 @@ defmodule PdfExtractor do
   @spec render_pages(file_path :: String.t(), pages(), [render_option()]) :: result(binary())
   def render_pages(file_path, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_render_opts!(opts)
-    options = Map.take(opts, [:width, :resolution, :antialias, :password])
+
+    options =
+      opts |> Map.take([:width, :resolution, :antialias]) |> Map.merge(source_options(opts))
+
     call(name, :render_pages, [file_path, pages, options], timeout)
   end
 
@@ -1965,7 +2234,10 @@ defmodule PdfExtractor do
   @spec render_pages_from_binary(binary(), pages(), [render_option()]) :: result(binary())
   def render_pages_from_binary(binary, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_render_opts!(opts)
-    options = Map.take(opts, [:width, :resolution, :antialias, :password])
+
+    options =
+      opts |> Map.take([:width, :resolution, :antialias]) |> Map.merge(source_options(opts))
+
     call(name, :render_pages_from_binary, [binary, pages, options], timeout)
   end
 
@@ -1980,6 +2252,9 @@ defmodule PdfExtractor do
   server cannot open the file or read its metadata. See `extract_text/3`
   for shared options and errors.
 
+  A value that cannot be read is `nil`. Pass `strict: true` to get
+  `{:error, exception}` for such a file instead. It defaults to `false`.
+
   ## Examples
 
       iex> PdfExtractor.extract_metadata("priv/fixtures/frankenstein-mary-shelley.pdf")
@@ -1989,11 +2264,11 @@ defmodule PdfExtractor do
       {:ok, %{}}
 
   """
-  @spec extract_metadata(file_path :: String.t(), [option()]) ::
+  @spec extract_metadata(file_path :: String.t(), [option() | {:strict, boolean()}]) ::
           {:ok, %{optional(String.t()) => term()}} | {:error, Exception.t()}
   def extract_metadata(file_path, opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-    call(name, :extract_metadata, [file_path, %{password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, strict: false)
+    call(name, :extract_metadata, [file_path, source_options(opts)], timeout)
   end
 
   @doc """
@@ -2013,12 +2288,11 @@ defmodule PdfExtractor do
       {:ok, %{"CreationDate" => "D:20260403141150", "Creator" => "PDFium", "Producer" => "PDFium"}}
 
   """
-  @spec extract_metadata_from_binary(binary(), [option()]) ::
+  @spec extract_metadata_from_binary(binary(), [option() | {:strict, boolean()}]) ::
           {:ok, %{optional(String.t()) => term()}} | {:error, Exception.t()}
   def extract_metadata_from_binary(binary, opts \\ []) do
-    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
-
-    call(name, :extract_metadata_from_binary, [binary, %{password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts, strict: false)
+    call(name, :extract_metadata_from_binary, [binary, source_options(opts)], timeout)
   end
 
   # The deadline lets the server skip requests whose caller already gave up.
@@ -2032,7 +2306,9 @@ defmodule PdfExtractor do
   # The errors name only the keys: a value can be the password, even under a misspelled key. The
   # password travels inside a function, so exit reasons and crash logs do not print it.
   defp validate_opts!(opts, extra_defaults \\ []) do
-    defaults = [timeout: @default_timeout, name: __MODULE__, password: nil] ++ extra_defaults
+    defaults =
+      [timeout: @default_timeout, name: __MODULE__, password: nil] ++
+        @repair_defaults ++ extra_defaults
 
     if not Keyword.keyword?(opts) do
       raise ArgumentError, "expected the options to be a keyword list"
@@ -2079,6 +2355,10 @@ defmodule PdfExtractor do
   defp valid_opt?(:count, value), do: is_integer(value) and value >= 0
   defp valid_opt?(:distance, value), do: is_number(value) and value >= 0
   defp valid_opt?(:number, value), do: is_number(value)
+  defp valid_opt?(:string, value), do: is_binary(value) and String.valid?(value)
+
+  defp valid_opt?(:flow, value), do: value == false or (is_number(value) and value >= -1 and value <= 1)
+
   defp valid_opt?(:numbers, value), do: is_list(value) and Enum.all?(value, &is_number/1)
 
   defp valid_opt?(:punctuation, value) do
@@ -2093,6 +2373,8 @@ defmodule PdfExtractor do
   defp describe_type(:count), do: "an integer of zero or more"
   defp describe_type(:distance), do: "a number of zero or more"
   defp describe_type(:number), do: "a number"
+  defp describe_type(:string), do: "a string"
+  defp describe_type(:flow), do: "a number from -1 to 1, or false"
   defp describe_type(:numbers), do: "a list of numbers"
   defp describe_type(:punctuation), do: "a boolean or a string"
   defp describe_type({:one_of, values}), do: "one of #{inspect(values)}"
@@ -2113,7 +2395,11 @@ defmodule PdfExtractor do
   end
 
   defp validate_text_opts!(opts, extra_defaults \\ []) do
-    opts = validate_opts!(opts, @text_defaults ++ extra_defaults)
+    opts =
+      validate_opts!(
+        opts,
+        @text_defaults ++ @reading_defaults ++ @area_defaults ++ extra_defaults
+      )
 
     for {points, chars} <- [
           layout_width: :layout_width_chars,
@@ -2126,16 +2412,61 @@ defmodule PdfExtractor do
     opts
   end
 
-  defp text_options(opts), do: %{text: given(opts, @text_keys), password: opts.password}
+  defp text_options(opts), do: Map.put(source_options(opts), :text, given(opts, @text_keys))
 
   defp validate_word_opts!(opts) do
-    validate_opts!(opts, [font: false, color: false, direction: false] ++ @word_defaults)
+    validate_opts!(
+      opts,
+      [font: false, color: false, direction: false] ++
+        @word_defaults ++ @reading_defaults ++ @area_defaults
+    )
   end
 
   defp word_options(opts) do
     opts
-    |> Map.take([:font, :color, :direction, :password])
+    |> Map.take([:font, :color, :direction])
     |> Map.put(:words, given(opts, @word_keys))
+    |> Map.merge(source_options(opts))
+  end
+
+  # What every call says about the document and the selection: the password, the settings to open
+  # the PDF with, the tolerance for dropping doubled characters, and how an area picks its content.
+  defp source_options(opts) do
+    %{
+      password: opts.password,
+      open: open_settings(opts),
+      dedupe: if(opts[:dedupe_chars], do: opts[:dedupe_tolerance] || 1),
+      area_mode: Map.get(opts, :area_mode, :within)
+    }
+  end
+
+  defp open_settings(opts) do
+    repair = if opts.repair, do: given(opts, [:repair, :repair_setting, :gs_path]), else: %{}
+    form = opts[:unicode_norm]
+
+    repair
+    |> put_setting(:unicode_norm, form && form |> Atom.to_string() |> String.upcase())
+    |> put_setting(:strict_metadata, opts[:strict] || nil)
+  end
+
+  defp put_setting(settings, _key, nil), do: settings
+  defp put_setting(settings, key, value), do: Map.put(settings, key, value)
+
+  defp validate_text_box_opts!(opts) do
+    analysis = Enum.map(@layout_analysis, fn {key, _type} -> {key, nil} end)
+    validate_opts!(opts, [unicode_norm: nil] ++ @area_defaults ++ analysis)
+  end
+
+  # pdfminer builds the boxes only when it gets layout settings, even an empty map. `false` turns
+  # the ordering by flow off, which pdfminer spells `None`.
+  defp text_box_options(opts) do
+    analysis =
+      for {key, _type} <- @layout_analysis, not is_nil(opts[key]), into: %{} do
+        {key, if(key == :boxes_flow and opts[key] == false, do: nil, else: opts[key])}
+      end
+
+    source = source_options(opts)
+    %{source | open: Map.put(source.open, :laparams, analysis)}
   end
 
   # The options that were set, to pass to pdfplumber. It fills in the rest.
@@ -2144,7 +2475,7 @@ defmodule PdfExtractor do
   end
 
   defp validate_table_opts!(opts) do
-    opts = validate_opts!(opts, @table_defaults)
+    opts = validate_opts!(opts, @table_defaults ++ @reading_defaults ++ @area_defaults)
 
     for {strategy, lines} <- [
           vertical_strategy: :explicit_vertical_lines,
@@ -2165,12 +2496,11 @@ defmodule PdfExtractor do
         {String.to_existing_atom(name), opts[key]}
       end
 
-    %{
+    Map.merge(source_options(opts), %{
       settings: given(opts, @table_settings),
       cell_text: cell_text,
-      cells: opts.cells,
-      password: opts.password
-    }
+      cells: opts.cells
+    })
   end
 
   defp validate_render_opts!(opts) do

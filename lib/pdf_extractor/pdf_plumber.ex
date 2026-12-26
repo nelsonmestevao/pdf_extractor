@@ -191,24 +191,32 @@ defmodule PdfExtractor.PdfPlumber do
       pdftypes.lzwdecode = lambda data: join_chunks(LZWDecoder(BytesIO(data)).run())
       pdftypes.rldecode = lambda data: join_chunks(run_length_chunks(data))
 
+  def keywords(settings):
+      # The strings of Elixir arrive as bytes.
+      return {
+          key: value.decode("utf-8") if isinstance(value, bytes) else value
+          for key, value in settings.items()
+      }
+
   @contextmanager
   def open_pdf(content, options):
       pdftypes.limits = options["limits"]
+      settings = keywords(options.get("open") or {})
       try:
-          with open_with_password(content, options.get("password")) as pdf:
+          with open_with_password(content, options.get("password"), settings) as pdf:
               yield pdf
       finally:
           # pdfplumber leaves streams it did not open to the caller.
           if isinstance(content, BytesIO):
               content.close()
 
-  def open_with_password(content, password):
+  def open_with_password(content, password, settings):
       if password is None:
-          return pdfplumber.open(content)
+          return pdfplumber.open(content, **settings)
       # A Unicode error prints the text it failed on, which here is the password.
       try:
           password = password.decode("utf-8")
-          return pdfplumber.open(content, password=password)
+          return pdfplumber.open(content, password=password, **settings)
       except (UnicodeError, PdfminerException) as error:
           cause = error.args[0] if isinstance(error, PdfminerException) else error
           if isinstance(cause, UnicodeError) and cause.object == password:
@@ -218,13 +226,6 @@ defmodule PdfExtractor.PdfPlumber do
   """
 
   @python_extract_code """
-  def keywords(settings):
-      # The strings of Elixir arrive as bytes.
-      return {
-          key: value.decode("utf-8") if isinstance(value, bytes) else value
-          for key, value in settings.items()
-      }
-
   def extract_text(page, options):
       return page.extract_text(**keywords(options["text"]))
 
@@ -287,6 +288,14 @@ defmodule PdfExtractor.PdfPlumber do
               whole(char.get("mcid")), string(char.get("tag")),
           )
           for char in page.chars
+      ])
+
+  def extract_text_boxes(page, options):
+      # pdfminer builds these when the PDF is opened with layout settings.
+      return encode_term([
+          (text_box["text"].rstrip("\\n"), *edges(text_box), kind == "textboxvertical")
+          for kind in ("textboxhorizontal", "textboxvertical")
+          for text_box in page.objects.get(kind, [])
       ])
 
   def extract_images(page, options):
@@ -440,23 +449,32 @@ defmodule PdfExtractor.PdfPlumber do
       image.save(buffer, format="PNG")
       return buffer.getvalue()
 
-  def crop_to_area(page, area):
+  def select_area(page, area, mode):
       # The frame is cut to the page, but the area as given picks the content:
       # pdfplumber drops what is not fully inside, such as a letter that starts
       # before the page edge. The strict crop raises for areas outside the page.
       frame = get_bbox_overlap(area, page.bbox)
       page.within_bbox(frame or area)
-      cropped = page.within_bbox(area, strict=False)
-      cropped.bbox = frame
-      return cropped
+      if mode == "outside":
+          # What is left keeps the frame of the page.
+          return page.outside_bbox(area, strict=False)
+      if mode == "crop":
+          selected = page.crop(area, strict=False)
+      else:
+          selected = page.within_bbox(area, strict=False)
+      selected.bbox = frame
+      return selected
 
   def extract_from_page(page, areas, extract, options):
+      if options.get("dedupe") is not None:
+          page = page.dedupe_chars(tolerance=options["dedupe"])
+      mode = options.get("area_mode")
       if areas is None:
           return extract(page, options)
       elif isinstance(areas, list):
-          return [extract(crop_to_area(page, area), options) for area in areas]
+          return [extract(select_area(page, area, mode), options) for area in areas]
       else:
-          return extract(crop_to_area(page, areas), options)
+          return extract(select_area(page, areas, mode), options)
 
   def main(content, page_numbers, areas, extract, options):
       results = {}
@@ -476,7 +494,11 @@ defmodule PdfExtractor.PdfPlumber do
   @python_extract_metadata_code """
   def main(content, options):
       with open_pdf(content, options) as pdf:
-          return pdf.metadata
+          # pdfplumber leaves a value that it cannot read as a reference into the PDF.
+          return {
+              key: None if isinstance(value, pdftypes.PDFObjRef) else value
+              for key, value in pdf.metadata.items()
+          }
   """
 
   def start do
@@ -495,36 +517,25 @@ defmodule PdfExtractor.PdfPlumber do
   end
 
   @type settings :: %{optional(atom()) => atom() | number() | boolean() | String.t() | [number()]}
-  @type word_options :: %{
-          words: settings(),
-          font: boolean(),
-          color: boolean(),
-          direction: boolean(),
-          password: String.t() | nil
+
+  @typedoc """
+  What every call can say about the document and the selection. `:open` holds the settings that
+  pdfplumber opens the PDF with, `:dedupe` the tolerance for dropping doubled characters, and
+  `:area_mode` how an area picks its content.
+  """
+  @type options :: %{
+          required(:password) => String.t() | nil,
+          optional(:open) => %{optional(atom()) => atom() | boolean() | String.t() | map()},
+          optional(:dedupe) => number() | nil,
+          optional(:area_mode) => :within | :crop | :outside,
+          optional(atom()) => term()
         }
-  @type options :: %{password: String.t() | nil}
-  @type render_options :: %{
-          width: pos_integer() | nil,
-          resolution: number() | nil,
-          antialias: boolean(),
-          password: String.t() | nil
-        }
-  @type text_options :: %{text: settings(), password: String.t() | nil}
-  @type search_options :: %{
-          pattern: String.t(),
-          regex: boolean(),
-          case_sensitive: boolean(),
-          main_group: non_neg_integer(),
-          text: settings(),
-          password: String.t() | nil
-        }
-  @type text_line_options :: %{text: settings(), strip: boolean(), password: String.t() | nil}
-  @type table_options :: %{
-          settings: settings(),
-          cell_text: settings(),
-          cells: boolean(),
-          password: String.t() | nil
-        }
+  @type word_options :: options()
+  @type render_options :: options()
+  @type text_options :: options()
+  @type search_options :: options()
+  @type text_line_options :: options()
+  @type table_options :: options()
 
   @spec extract_text(file_path :: String.t(), PdfExtractor.pages(), text_options()) ::
           %{PdfExtractor.page() => String.t() | list(String.t())}
@@ -646,6 +657,26 @@ defmodule PdfExtractor.PdfPlumber do
           }
   def extract_chars_from_binary(binary, pages, options) do
     binary |> from_binary(pages, "extract_chars", options) |> decode_pages(&decode_char/1)
+  end
+
+  @spec extract_text_boxes(file_path :: String.t(), PdfExtractor.pages(), options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.text_box()) | list(list(PdfExtractor.text_box()))
+          }
+  def extract_text_boxes(file_path, pages, options) do
+    file_path
+    |> from_file(pages, "extract_text_boxes", options)
+    |> decode_pages(&decode_text_box/1)
+  end
+
+  @spec extract_text_boxes_from_binary(binary(), PdfExtractor.pages(), options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.text_box()) | list(list(PdfExtractor.text_box()))
+          }
+  def extract_text_boxes_from_binary(binary, pages, options) do
+    binary
+    |> from_binary(pages, "extract_text_boxes", options)
+    |> decode_pages(&decode_text_box/1)
   end
 
   @spec extract_images(file_path :: String.t(), PdfExtractor.pages(), options()) ::
@@ -840,6 +871,10 @@ defmodule PdfExtractor.PdfPlumber do
       mcid: mcid,
       tag: tag
     }
+  end
+
+  defp decode_text_box({text, left, top, right, bottom, vertical}) do
+    %{text: text, left: left, top: top, right: right, bottom: bottom, vertical: vertical}
   end
 
   defp decode_image({name, left, top, right, bottom, pixel_width, pixel_height, bits, color_space, mask}) do

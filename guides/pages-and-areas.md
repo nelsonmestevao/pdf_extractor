@@ -123,6 +123,56 @@ PdfExtractor.extract_text(file, areas)
 # {:ok, %{0 => ["2025010002", "1 525,59 €"]}}
 ```
 
+## Choose what an area keeps
+
+By default, an area keeps only what fits fully inside it. That is why
+the box above lost its first digit. Pass `:area_mode` to change the
+rule.
+
+With `:crop`, the area also keeps what its edge cuts through.
+
+```elixir
+PdfExtractor.extract_text(file, %{0 => {511, 58, 572, 71}}, area_mode: :crop)
+# {:ok, %{0 => "2025010002"}}
+```
+
+The box of a word that was cut ends at the edge of the area. Here the
+word starts at 511 points and not at 505.
+
+```elixir
+{:ok, %{0 => [word]}} =
+  PdfExtractor.extract_words(file, %{0 => {511, 58, 572, 71}}, area_mode: :crop)
+
+word.left
+# 511.0
+```
+
+With `:outside`, the area keeps what lies fully outside it. Use it to
+read a page without one part. This reads the first page without its
+top 180 points.
+
+```elixir
+PdfExtractor.extract_text(file, %{0 => {0, 0, 612, 180}}, area_mode: :outside)
+# {:ok,
+#  %{
+#    0 =>
+#      "Item Quantidade Avaliar Quantia\nTrabalho 1 1 500,00 € 1 500,00 €\n" <>
+#        "Mais trabalho 1 25,59 € 25,59 €\nSubtotal: 1 525,59 €\n" <>
+#        "Imposto (0%): 0,00 €\nTotal: 1 525,59 €"
+#  }}
+```
+
+| Mode | What the area keeps |
+| --- | --- |
+| `:within` | What fits fully inside it. This is the default. |
+| `:crop` | What is inside it or cut by its edge. |
+| `:outside` | What lies fully outside it. |
+
+The mode works for text, words, searches, lines, text boxes,
+characters, tables, images, shapes, links and annotations.
+`PdfExtractor.render_pages/3` does not take it: an image of an area
+always shows what is in the box.
+
 ## Use the same boxes for words, tables and images
 
 The page map keeps the same keys. A list of boxes adds one level
