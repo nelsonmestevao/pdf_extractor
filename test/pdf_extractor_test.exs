@@ -2094,6 +2094,623 @@ defmodule PdfExtractorTest do
     end
   end
 
+  describe "extract_text_boxes/3" do
+    # Two columns of two lines each, and one more line further down.
+    @columns_content "BT /F1 12 Tf 72 700 Td (Left one) Tj 0 -14 Td (Left two) Tj ET " <>
+                       "BT /F1 12 Tf 130 700 Td (Right one) Tj 0 -14 Td (Right two) Tj ET " <>
+                       "BT /F1 12 Tf 72 600 Td (Next) Tj ET\n"
+
+    defp columns_pdf, do: build_pdf(@columns_content, font: true)
+
+    defp box_texts(pdf, pages, opts) do
+      assert {:ok, %{0 => boxes}} = PdfExtractor.extract_text_boxes_from_binary(pdf, pages, opts)
+      Enum.map(boxes, & &1.text)
+    end
+
+    test "returns the blocks of text in reading order, one column after the other" do
+      pdf = columns_pdf()
+
+      assert PdfExtractor.extract_text_from_binary(pdf, 0) ==
+               {:ok, %{0 => "Left one Right one\nLeft two Right two\nNext"}}
+
+      assert PdfExtractor.extract_text_boxes_from_binary(pdf, 0) ==
+               {:ok,
+                %{
+                  0 => [
+                    %{
+                      text: "Left one\nLeft two",
+                      left: 72.0,
+                      top: 82.48400000000004,
+                      right: 115.368,
+                      bottom: 108.48400000000004,
+                      vertical: false
+                    },
+                    %{
+                      text: "Right one\nRight two",
+                      left: 130.0,
+                      top: 82.48400000000004,
+                      right: 181.35999999999999,
+                      bottom: 108.48400000000004,
+                      vertical: false
+                    },
+                    %{
+                      text: "Next",
+                      left: 72.0,
+                      top: 182.48400000000004,
+                      right: 96.672,
+                      bottom: 194.48400000000004,
+                      vertical: false
+                    }
+                  ]
+                }}
+    end
+
+    test "reads the paragraphs of a book and the labels of an invoice" do
+      assert {:ok, %{5 => paragraphs}} = PdfExtractor.extract_text_boxes(@book_file_path, 5)
+      assert length(paragraphs) == 5
+      assert String.starts_with?(hd(paragraphs).text, "Everything must have a beginning")
+      assert Enum.any?(paragraphs, &(&1.text =~ "\n"))
+      refute Enum.any?(paragraphs, &String.ends_with?(&1.text, "\n"))
+
+      assert {:ok, %{0 => labels}} = PdfExtractor.extract_text_boxes(@test_file_path, 0)
+      assert length(labels) == 27
+      assert Enum.take(Enum.map(labels, & &1.text), 3) == ["Text Example Bill", "Projeto de lei para:", "Elixir Company"]
+    end
+
+    test "line_margin sets how far apart the lines of a box can be" do
+      area = %{0 => {0, 110, 300, 160}}
+
+      assert {:ok, %{0 => [first, second]}} = PdfExtractor.extract_text_boxes(@test_file_path, area)
+      assert {first.text, second.text} == {"Projeto de lei para:", "Elixir Company"}
+
+      assert PdfExtractor.extract_text_boxes(@test_file_path, area, line_margin: 1) ==
+               {:ok,
+                %{
+                  0 => [
+                    %{
+                      text: "Projeto de lei para:\nElixir Company",
+                      left: 48.0,
+                      top: 124.14224999999999,
+                      right: 130.191,
+                      bottom: 149.64225,
+                      vertical: false
+                    }
+                  ]
+                }}
+
+      assert box_texts(columns_pdf(), 0, line_margin: 8) == ["Right one\nRight two", "Left one\nLeft two\nNext"]
+    end
+
+    test "boxes_flow: false orders the boxes by where they start" do
+      texts = fn opts ->
+        assert {:ok, %{0 => boxes}} = PdfExtractor.extract_text_boxes(@test_file_path, 0, opts)
+        Enum.map(boxes, & &1.text)
+      end
+
+      assert Enum.take(texts.(line_margin: 2), 2) != Enum.take(texts.(line_margin: 2, boxes_flow: false), 2)
+
+      assert Enum.take(texts.(line_margin: 2, boxes_flow: false), 3) ==
+               ["Text Example Bill", "Data:\nSaldo devedor:", "FATURA\n# 2025010002\nJun 21, 2025\n1 525,59 €"]
+    end
+
+    test "detect_vertical finds the text that runs down the page" do
+      content =
+        "BT /F1 12 Tf 300 700 Td (A) Tj 0 -14 Td (B) Tj 0 -14 Td (C) Tj 0 -14 Td (D) Tj ET " <>
+          "BT /F1 12 Tf 72 700 Td (Across the page) Tj ET\n"
+
+      pdf = build_pdf(content, font: true)
+
+      assert {:ok, %{0 => [across, lines]}} = PdfExtractor.extract_text_boxes_from_binary(pdf, 0)
+      assert {across.text, across.vertical} == {"Across the page", false}
+      assert {lines.text, lines.vertical} == {"A\nB\nC\nD", false}
+
+      assert {:ok, %{0 => [^across, down]}} =
+               PdfExtractor.extract_text_boxes_from_binary(pdf, 0, detect_vertical: true)
+
+      assert {down.text, down.vertical} == {"A B C D", true}
+      assert {down.left, down.top, down.right, down.bottom} == {lines.left, lines.top, lines.right, lines.bottom}
+    end
+
+    test "takes the other layout analysis options" do
+      pdf = columns_pdf()
+      boxes = box_texts(pdf, 0, [])
+
+      for opts <- [
+            [char_margin: 0.5],
+            [word_margin: 5],
+            [line_overlap: 0.9],
+            [boxes_flow: -1],
+            [boxes_flow: 1.0],
+            [all_texts: true],
+            [detect_vertical: false, line_margin: nil, boxes_flow: nil]
+          ] do
+        assert {opts, box_texts(pdf, 0, opts)} == {opts, boxes}
+      end
+    end
+
+    test "gives one list for each area, with the boxes fully inside it" do
+      areas = %{0 => [{0, 0, 612, 110}, {0, 150, 612, 792}, {0, 0, 100, 100}]}
+
+      assert {:ok, %{0 => [top, bottom, none]}} =
+               PdfExtractor.extract_text_boxes_from_binary(columns_pdf(), areas)
+
+      assert Enum.map(top, & &1.text) == ["Left one\nLeft two", "Right one\nRight two"]
+      assert Enum.map(bottom, & &1.text) == ["Next"]
+      assert none == []
+    end
+
+    test "takes an area mode" do
+      pdf = columns_pdf()
+      area = %{0 => {0, 0, 100, 110}}
+
+      assert box_texts(pdf, area, []) == []
+      assert box_texts(pdf, area, area_mode: :outside) == ["Right one\nRight two", "Next"]
+
+      assert {:ok, %{0 => [cut]}} = PdfExtractor.extract_text_boxes_from_binary(pdf, area, area_mode: :crop)
+      assert {cut.text, cut.left, cut.right} == {"Left one\nLeft two", 72.0, 100.0}
+    end
+
+    test "the file version returns the same boxes, also with a password" do
+      content = File.read!(@test_file_path)
+      opts = [password: @encrypted_file_unlock]
+
+      assert {:ok, boxes} = PdfExtractor.extract_text_boxes_from_binary(content, 0)
+      assert PdfExtractor.extract_text_boxes(@test_file_path, 0) == {:ok, boxes}
+      assert PdfExtractor.extract_text_boxes(@encrypted_file_path, 0, opts) == {:ok, boxes}
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_text_boxes(@encrypted_file_path, 0)
+    end
+
+    test "raises for invalid options" do
+      for {opts, message} <- [
+            {[line_margin: -1], ~r/expected :line_margin to be a number of zero or more, got: -1/},
+            {[char_margin: "2"], ~r/expected :char_margin to be a number of zero or more/},
+            {[word_margin: :small], ~r/expected :word_margin to be a number of zero or more/},
+            {[line_overlap: -0.5], ~r/expected :line_overlap to be a number of zero or more/},
+            {[boxes_flow: 2], ~r/expected :boxes_flow to be a number from -1 to 1, or false, got: 2/},
+            {[boxes_flow: true], ~r/expected :boxes_flow to be a number from -1 to 1, or false, got: true/},
+            {[detect_vertical: 1], ~r/expected :detect_vertical to be a boolean/},
+            {[all_texts: "yes"], ~r/expected :all_texts to be a boolean/},
+            {[layout: true], ~r/unknown keys \[:layout\]/},
+            {[dedupe_chars: true], ~r/unknown keys \[:dedupe_chars\]/}
+          ] do
+        assert_raise ArgumentError, message, fn ->
+          PdfExtractor.extract_text_boxes(@test_file_path, 0, opts)
+        end
+      end
+
+      assert_raise ArgumentError, ~r/unknown keys \[:line_margin\]/, fn ->
+        PdfExtractor.extract_text(@test_file_path, 0, line_margin: 1)
+      end
+    end
+  end
+
+  describe "reading options" do
+    # A word drawn twice, a third of a point apart, to look bold. Then a word with a ligature.
+    @bold_content "BT /F1 12 Tf 72 700 Td (Bold) Tj ET BT /F1 12 Tf 72.3 700 Td (Bold) Tj ET " <>
+                    "BT /F1 12 Tf 150 700 Td (\\256n) Tj ET\n"
+
+    defp bold_pdf, do: build_pdf(@bold_content, font: true)
+
+    test "dedupe_chars drops the characters drawn again on top of themselves" do
+      pdf = bold_pdf()
+
+      assert PdfExtractor.extract_text_from_binary(pdf, 0) == {:ok, %{0 => "BBoolldd fin"}}
+      assert PdfExtractor.extract_text_from_binary(pdf, 0, dedupe_chars: true) == {:ok, %{0 => "Bold fin"}}
+      assert PdfExtractor.extract_text_from_binary(pdf, 0, dedupe_chars: false) == {:ok, %{0 => "BBoolldd fin"}}
+    end
+
+    test "dedupe_tolerance sets how far apart the two characters can be" do
+      pdf = bold_pdf()
+      text = fn opts -> PdfExtractor.extract_text_from_binary(pdf, 0, opts) end
+
+      assert text.(dedupe_chars: true, dedupe_tolerance: 0.1) == {:ok, %{0 => "BBoolldd fin"}}
+      assert text.(dedupe_chars: true, dedupe_tolerance: 0.5) == {:ok, %{0 => "Bold fin"}}
+      assert text.(dedupe_chars: true, dedupe_tolerance: nil) == {:ok, %{0 => "Bold fin"}}
+      # The tolerance alone does not turn it on.
+      assert text.(dedupe_tolerance: 5) == {:ok, %{0 => "BBoolldd fin"}}
+    end
+
+    test "dedupe_chars works for words, characters, searches, lines and tables" do
+      pdf = bold_pdf()
+      opts = [dedupe_chars: true]
+
+      assert {:ok, %{0 => words}} = PdfExtractor.extract_words_from_binary(pdf, 0, opts)
+      assert Enum.map(words, & &1.text) == ["Bold", "fin"]
+
+      assert {:ok, %{0 => chars}} = PdfExtractor.extract_chars_from_binary(pdf, 0, opts)
+      assert Enum.map_join(chars, & &1.text) == "Boldﬁn"
+
+      assert PdfExtractor.search_from_binary(pdf, "Bold", 0) == {:ok, %{0 => []}}
+      assert {:ok, %{0 => [%{text: "Bold"}]}} = PdfExtractor.search_from_binary(pdf, "Bold", 0, opts)
+
+      assert {:ok, %{0 => [%{text: "Bold fin"}]}} = PdfExtractor.extract_text_lines_from_binary(pdf, 0, opts)
+
+      lines = [
+        vertical_strategy: :explicit,
+        horizontal_strategy: :explicit,
+        explicit_vertical_lines: [60, 140, 200],
+        explicit_horizontal_lines: [80, 100]
+      ]
+
+      assert {:ok, %{0 => [%{rows: [["BBoolldd", "fin"]]}]}} = PdfExtractor.extract_tables_from_binary(pdf, 0, lines)
+
+      assert {:ok, %{0 => [%{rows: [["Bold", "fin"]]}]}} =
+               PdfExtractor.extract_tables_from_binary(pdf, 0, lines ++ opts)
+    end
+
+    test "dedupe_chars works together with areas" do
+      assert PdfExtractor.extract_text_from_binary(bold_pdf(), %{0 => [{0, 80, 140, 100}, {140, 80, 300, 100}]},
+               dedupe_chars: true
+             ) == {:ok, %{0 => ["Bold", "fin"]}}
+    end
+
+    test "unicode_norm rewrites the characters in a Unicode normal form" do
+      pdf = bold_pdf()
+
+      text = fn opts ->
+        PdfExtractor.extract_text_from_binary(pdf, 0, [dedupe_chars: true, expand_ligatures: false] ++ opts)
+      end
+
+      assert text.([]) == {:ok, %{0 => "Bold ﬁn"}}
+      assert text.(unicode_norm: nil) == {:ok, %{0 => "Bold ﬁn"}}
+      assert text.(unicode_norm: :nfc) == {:ok, %{0 => "Bold ﬁn"}}
+      assert text.(unicode_norm: :nfd) == {:ok, %{0 => "Bold ﬁn"}}
+      assert text.(unicode_norm: :nfkc) == {:ok, %{0 => "Bold fin"}}
+      assert text.(unicode_norm: :nfkd) == {:ok, %{0 => "Bold fin"}}
+    end
+
+    test "unicode_norm works for characters, words and text boxes" do
+      pdf = bold_pdf()
+      opts = [unicode_norm: :nfkc]
+
+      assert {:ok, %{0 => chars}} = PdfExtractor.extract_chars_from_binary(pdf, 0, opts ++ [dedupe_chars: true])
+      assert Enum.map(chars, & &1.text) == ["B", "o", "l", "d", "fi", "n"]
+
+      assert {:ok, %{0 => [_bold, word]}} =
+               PdfExtractor.extract_words_from_binary(pdf, 0, opts ++ [expand_ligatures: false])
+
+      assert word.text == "fin"
+
+      assert {:ok, %{0 => [_, %{text: "ﬁn"}]}} = PdfExtractor.extract_text_boxes_from_binary(pdf, 0)
+      assert {:ok, %{0 => [_, %{text: "fin"}]}} = PdfExtractor.extract_text_boxes_from_binary(pdf, 0, opts)
+    end
+
+    test "unicode_norm splits a letter from its accent" do
+      assert {:ok, %{0 => composed}} = PdfExtractor.extract_text(@test_file_path, %{0 => {0, 180, 612, 215}})
+      assert composed == "Item Quantidade Avaliar Quantia"
+
+      assert {:ok, %{0 => text}} = PdfExtractor.extract_text("priv/fixtures/annotations.pdf", 0)
+      assert {:ok, %{0 => ^text}} = PdfExtractor.extract_text("priv/fixtures/annotations.pdf", 0, unicode_norm: :nfd)
+
+      assert {:ok, %{1 => nfc}} = PdfExtractor.extract_text(@test_file_path, 1, unicode_norm: :nfc)
+      assert {:ok, %{1 => nfd}} = PdfExtractor.extract_text(@test_file_path, 1, unicode_norm: :nfd)
+      assert String.normalize(nfc, :nfd) == nfd
+      assert String.normalize(nfd, :nfc) == nfc
+    end
+
+    test "raises for invalid values" do
+      for {opts, message} <- [
+            {[unicode_norm: :nfx], ~r/expected :unicode_norm to be one of \[:nfc, :nfd, :nfkc, :nfkd\], got: :nfx/},
+            {[unicode_norm: "NFC"], ~r/expected :unicode_norm to be one of/},
+            {[dedupe_chars: 1], ~r/expected :dedupe_chars to be a boolean, got: 1/},
+            {[dedupe_chars: nil], ~r/expected :dedupe_chars to be a boolean, got: nil/},
+            {[dedupe_tolerance: -1], ~r/expected :dedupe_tolerance to be a number of zero or more, got: -1/}
+          ],
+          function <- [:extract_text, :extract_words, :extract_text_lines, :extract_chars, :extract_tables] do
+        assert_raise ArgumentError, message, fn ->
+          apply(PdfExtractor, function, [@test_file_path, 0, opts])
+        end
+      end
+
+      for function <- [:extract_images, :extract_shapes, :extract_hyperlinks, :extract_page_info, :render_pages] do
+        assert_raise ArgumentError, ~r/unknown keys \[:dedupe_chars\]/, fn ->
+          apply(PdfExtractor, function, [@test_file_path, 0, [dedupe_chars: true]])
+        end
+
+        assert_raise ArgumentError, ~r/unknown keys \[:unicode_norm\]/, fn ->
+          apply(PdfExtractor, function, [@test_file_path, 0, [unicode_norm: :nfc]])
+        end
+      end
+    end
+  end
+
+  describe "area modes" do
+    # The left edge of the area runs through the word "Trabalho".
+    @cut_area %{0 => {0, 215, 60, 235}}
+    # The right edge of the area runs through the second header cell of the item table.
+    @cut_table %{0 => {0, 180, 400, 260}}
+
+    test "within keeps what fits fully inside the area, and is the default" do
+      assert PdfExtractor.extract_text(@test_file_path, @cut_area) == {:ok, %{0 => "Tra"}}
+      assert PdfExtractor.extract_text(@test_file_path, @cut_area, area_mode: :within) == {:ok, %{0 => "Tra"}}
+    end
+
+    test "crop also keeps what the edge cuts through, and cuts its box" do
+      assert PdfExtractor.extract_text(@test_file_path, @cut_area, area_mode: :crop) == {:ok, %{0 => "Trab"}}
+
+      assert PdfExtractor.extract_words(@test_file_path, @cut_area, area_mode: :crop) ==
+               {:ok, %{0 => [%{text: "Trab", left: 44.25, right: 60.0, top: 221.64225, bottom: 231.39225}]}}
+
+      assert {:ok, %{0 => chars}} = PdfExtractor.extract_chars(@test_file_path, @cut_area, area_mode: :crop)
+      assert Enum.map(chars, & &1.text) == ["T", "r", "a", "b"]
+      assert List.last(chars).right == 60.0
+    end
+
+    test "outside keeps what lies fully outside the area" do
+      assert {:ok, %{0 => all}} = PdfExtractor.extract_words(@test_file_path, 0)
+      assert {:ok, %{0 => outside}} = PdfExtractor.extract_words(@test_file_path, @cut_area, area_mode: :outside)
+
+      # The edge cuts the "b", which is then neither inside nor outside.
+      assert Enum.map(outside, & &1.text) ==
+               Enum.map(all, &if(&1.text == "Trabalho", do: "alho", else: &1.text))
+
+      assert {:ok, %{0 => text}} = PdfExtractor.extract_text(@test_file_path, @cut_area, area_mode: :outside)
+      assert String.starts_with?(text, "Text Example Bill FATURA\n")
+      refute text =~ "Trabalho"
+      assert text =~ "Mais trabalho"
+    end
+
+    test "every content is either outside an area or touched by it" do
+      for function <- [:extract_chars, :extract_shapes] do
+        assert {:ok, %{0 => all}} = apply(PdfExtractor, function, [@test_file_path, 0])
+
+        assert {:ok, %{0 => crop}} = apply(PdfExtractor, function, [@test_file_path, @cut_table, [area_mode: :crop]])
+
+        assert {:ok, %{0 => outside}} =
+                 apply(PdfExtractor, function, [@test_file_path, @cut_table, [area_mode: :outside]])
+
+        assert {:ok, %{0 => within}} = apply(PdfExtractor, function, [@test_file_path, @cut_table])
+
+        assert {function, length(crop) + length(outside)} == {function, length(all)}
+        assert length(within) < length(crop)
+        assert Enum.all?(outside, &(&1 in all))
+      end
+    end
+
+    test "sets what the lines of a table are built from" do
+      assert PdfExtractor.extract_tables(@test_file_path, @cut_table) == {:ok, %{0 => []}}
+
+      assert PdfExtractor.extract_tables(@test_file_path, @cut_table, area_mode: :crop) ==
+               {:ok, %{0 => [%{rows: [["Item", "Quanti"]], left: 29.25, top: 190.5, right: 400.0, bottom: 211.5}]}}
+
+      assert {:ok, %{0 => [_table]}} =
+               PdfExtractor.extract_tables(@test_file_path, %{0 => {0, 0, 10, 10}}, area_mode: :outside)
+    end
+
+    test "works for shapes" do
+      edges = fn opts ->
+        assert {:ok, %{0 => shapes}} = PdfExtractor.extract_shapes(@test_file_path, @cut_table, opts)
+        Enum.map(shapes, &{&1.type, &1.left, &1.right})
+      end
+
+      assert edges.([]) == [{:curve, 29.25, 357.75}]
+      assert edges.(area_mode: :crop) == [{:rect, 357.75, 400.0}, {:curve, 29.25, 357.75}]
+
+      assert edges.(area_mode: :outside) ==
+               [{:rect, 432.75, 507.75}, {:curve, 507.75, 582.75}, {:curve, 317.25, 586.5}]
+    end
+
+    test "works for images" do
+      area = %{1 => {80, 140, 110, 170}}
+
+      assert PdfExtractor.extract_images(@book_file_path, area) == {:ok, %{1 => []}}
+      assert PdfExtractor.extract_images(@book_file_path, area, area_mode: :outside) == {:ok, %{1 => []}}
+
+      assert PdfExtractor.extract_images(@book_file_path, area, area_mode: :crop) ==
+               {:ok, %{1 => [%{@logo | left: 80.0, top: 140.0, right: 110.0, bottom: 170.0}]}}
+
+      assert PdfExtractor.extract_images(@book_file_path, %{1 => {0, 0, 10, 10}}, area_mode: :outside) ==
+               {:ok, %{1 => [@logo]}}
+    end
+
+    test "works for links and annotations" do
+      file = "priv/fixtures/annotations.pdf"
+      area = %{0 => {0, 70, 100, 130}}
+
+      links = fn opts ->
+        assert {:ok, %{0 => links}} = PdfExtractor.extract_hyperlinks(file, area, opts)
+        Enum.map(links, &{&1.uri, &1.left, &1.right})
+      end
+
+      assert links.([]) == []
+
+      assert links.(area_mode: :crop) ==
+               [{"https://hexdocs.pm/pdf_extractor", 70.0, 100.0}, {"mailto:hello@example.com", 70.0, 100.0}]
+
+      assert links.(area_mode: :outside) == []
+
+      assert {:ok, %{0 => all}} = PdfExtractor.extract_annotations(file, 0)
+      assert {:ok, %{0 => crop}} = PdfExtractor.extract_annotations(file, area, area_mode: :crop)
+      assert {:ok, %{0 => outside}} = PdfExtractor.extract_annotations(file, area, area_mode: :outside)
+      assert length(crop) + length(outside) == length(all)
+      assert Enum.all?(outside, &(&1 in all))
+    end
+
+    test "applies to each area of a list" do
+      areas = %{0 => [{0, 215, 60, 235}, {0, 235, 60, 255}]}
+
+      assert PdfExtractor.extract_text(@test_file_path, areas, area_mode: :crop) == {:ok, %{0 => ["Trab", "Mai"]}}
+      assert PdfExtractor.extract_text(@test_file_path, areas) == {:ok, %{0 => ["Tra", "Ma"]}}
+
+      assert {:ok, %{0 => [first, second]}} = PdfExtractor.extract_text(@test_file_path, areas, area_mode: :outside)
+      assert first =~ "Mais trabalho" and not (first =~ "Trabalho")
+      assert second =~ "Trabalho" and not (second =~ "Mais trabalho")
+    end
+
+    test "the binary versions take the mode" do
+      content = File.read!(@test_file_path)
+
+      assert PdfExtractor.extract_text_from_binary(content, @cut_area, area_mode: :crop) == {:ok, %{0 => "Trab"}}
+
+      assert {:ok, %{0 => [%{text: "Trab"}]}} =
+               PdfExtractor.extract_text_lines_from_binary(content, @cut_area, area_mode: :crop)
+
+      assert {:ok, %{0 => [%{text: "Tra"}]}} = PdfExtractor.search_from_binary(content, "Tra", @cut_area)
+
+      assert {:ok, %{0 => [%{text: "Trab"}]}} =
+               PdfExtractor.search_from_binary(content, "Trab", @cut_area, area_mode: :crop)
+    end
+
+    test "an area outside the page is an error in every mode", %{pid: pid} do
+      for mode <- [:within, :crop, :outside] do
+        assert {:error, %Pythonx.Error{}} =
+                 PdfExtractor.extract_text(@test_file_path, %{0 => {700, 900, 800, 950}}, area_mode: mode)
+      end
+
+      assert Process.alive?(pid)
+    end
+
+    test "raises for an unknown mode, and for functions that do not take one" do
+      for function <- [:extract_text, :extract_words, :extract_chars, :extract_images, :extract_shapes],
+          mode <- [:inside, "crop", nil] do
+        assert_raise ArgumentError, ~r/expected :area_mode to be one of \[:within, :crop, :outside\]/, fn ->
+          apply(PdfExtractor, function, [@test_file_path, 0, [area_mode: mode]])
+        end
+      end
+
+      for function <- [:render_pages, :extract_page_info] do
+        assert_raise ArgumentError, ~r/unknown keys \[:area_mode\]/, fn ->
+          apply(PdfExtractor, function, [@test_file_path, 0, [area_mode: :crop]])
+        end
+      end
+    end
+  end
+
+  describe "repair options" do
+    @missing_gs "/nonexistent/gs"
+    @item_line %{0 => {0, 215, 612, 235}}
+    @item_text "Trabalho 1 1 500,00 € 1 500,00 €"
+
+    test "returns an error when Ghostscript is not found", %{pid: pid} do
+      opts = [repair: true, gs_path: @missing_gs]
+
+      assert {:error, %Pythonx.Error{} = error} = PdfExtractor.extract_text(@test_file_path, 0, opts)
+      assert Exception.message(error) =~ "No such file or directory"
+
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_text_from_binary(File.read!(@test_file_path), 0, opts)
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_metadata(@test_file_path, opts)
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_page_info(@test_file_path, 0, opts)
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.render_pages(@test_file_path, 0, opts)
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_tables(@test_file_path, 0, opts)
+      assert Process.alive?(pid)
+    end
+
+    test "the other repair options do nothing without repair: true" do
+      opts = [gs_path: @missing_gs, repair_setting: :screen]
+
+      assert PdfExtractor.extract_text(@test_file_path, @item_line, opts) == {:ok, %{0 => @item_text}}
+
+      assert PdfExtractor.extract_text(@test_file_path, @item_line, opts ++ [repair: false]) ==
+               {:ok, %{0 => @item_text}}
+    end
+
+    test "raises for invalid values" do
+      for {opts, message} <- [
+            {[repair: 1], ~r/expected :repair to be a boolean, got: 1/},
+            {[repair: nil], ~r/expected :repair to be a boolean, got: nil/},
+            {[repair_setting: :best],
+             ~r/expected :repair_setting to be one of \[:default, :prepress, :printer, :ebook, :screen\]/},
+            {[repair_setting: "screen"], ~r/expected :repair_setting to be one of/},
+            {[gs_path: :gs], ~r/expected :gs_path to be a string, got: :gs/},
+            {[gs_path: <<255>>], ~r/expected :gs_path to be a string/}
+          ],
+          function <- [:extract_text, :extract_words, :extract_tables, :extract_page_info, :render_pages] do
+        assert_raise ArgumentError, message, fn ->
+          apply(PdfExtractor, function, [@test_file_path, 0, opts])
+        end
+      end
+
+      assert_raise ArgumentError, ~r/expected :repair to be a boolean/, fn ->
+        PdfExtractor.extract_metadata(@test_file_path, repair: "yes")
+      end
+    end
+
+    @tag :ghostscript
+    test "reads the copy that Ghostscript writes" do
+      opts = [repair: true, timeout: 60_000]
+
+      assert {:ok, %{"Producer" => "Stirling-PDF" <> _}} = PdfExtractor.extract_metadata(@test_file_path)
+      assert {:ok, %{"Producer" => "GPL Ghostscript" <> _}} = PdfExtractor.extract_metadata(@test_file_path, opts)
+
+      assert PdfExtractor.extract_text(@test_file_path, @item_line, opts) == {:ok, %{0 => @item_text}}
+
+      assert PdfExtractor.extract_text_from_binary(File.read!(@test_file_path), @item_line, opts) ==
+               {:ok, %{0 => @item_text}}
+    end
+
+    @tag :ghostscript
+    test "takes a preset and the path of Ghostscript" do
+      opts = [repair: true, gs_path: System.find_executable("gs"), timeout: 60_000]
+
+      for setting <- [:default, :prepress, :printer, :ebook, :screen] do
+        assert {setting, PdfExtractor.extract_text(@test_file_path, @item_line, opts ++ [repair_setting: setting])} ==
+                 {setting, {:ok, %{0 => @item_text}}}
+      end
+    end
+
+    @tag :ghostscript
+    test "repairs an encrypted file with its password" do
+      opts = [repair: true, password: @encrypted_file_unlock, timeout: 60_000]
+
+      assert PdfExtractor.extract_text(@encrypted_file_path, @item_line, opts) == {:ok, %{0 => @item_text}}
+    end
+
+    @tag :ghostscript
+    test "renders and reads the tables of the repaired copy" do
+      opts = [repair: true, timeout: 60_000]
+
+      assert {:ok, %{0 => png}} = PdfExtractor.render_pages(@test_file_path, 0, opts ++ [width: 100])
+      assert png_size(png) == {100, 130}
+
+      assert {:ok, %{0 => [%{rows: [["Item", "Quantidade", "Avaliar", "Quantia"]]}]}} =
+               PdfExtractor.extract_tables(@test_file_path, 0, opts)
+    end
+  end
+
+  describe "strict metadata" do
+    # The value of "Loop" is a list that holds itself, which cannot be read.
+    @loop_pdf """
+    %PDF-1.7
+    1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
+    2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
+    3 0 obj <</Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]>> endobj
+    5 0 obj [5 0 R] endobj
+    6 0 obj <</Title (Hi) /Loop 5 0 R>> endobj
+    trailer <</Root 1 0 R /Info 6 0 R>>
+    %%EOF
+    """
+
+    test "a value that cannot be read is nil" do
+      assert PdfExtractor.extract_metadata_from_binary(@loop_pdf) == {:ok, %{"Title" => "Hi", "Loop" => nil}}
+
+      assert PdfExtractor.extract_metadata_from_binary(@loop_pdf, strict: false) ==
+               {:ok, %{"Title" => "Hi", "Loop" => nil}}
+    end
+
+    test "strict: true returns an error for it", %{pid: pid} do
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_metadata_from_binary(@loop_pdf, strict: true)
+      assert Process.alive?(pid)
+    end
+
+    test "strict: true changes nothing for metadata that can be read" do
+      assert {:ok, metadata} = PdfExtractor.extract_metadata(@test_file_path)
+      assert PdfExtractor.extract_metadata(@test_file_path, strict: true) == {:ok, metadata}
+
+      assert PdfExtractor.extract_metadata_from_binary(File.read!(@test_file_path), strict: true) ==
+               {:ok, metadata}
+    end
+
+    test "raises for a value that is not a boolean, and for functions that do not take it" do
+      assert_raise ArgumentError, ~r/expected :strict to be a boolean, got: 1/, fn ->
+        PdfExtractor.extract_metadata(@test_file_path, strict: 1)
+      end
+
+      assert_raise ArgumentError, ~r/unknown keys \[:strict\]/, fn ->
+        PdfExtractor.extract_text(@test_file_path, 0, strict: true)
+      end
+    end
+  end
+
   describe "extract_page_info/3" do
     @page_info %{
       0 => %{

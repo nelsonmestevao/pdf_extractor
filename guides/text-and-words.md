@@ -153,6 +153,87 @@ lines |> Enum.filter(&(&1.right < 300)) |> Enum.map(& &1.text)
 Pass `layout: true` to keep the gaps between columns inside each line.
 The spaces at both ends are removed unless you also pass `strip: false`.
 
+## Read paragraphs and columns
+
+`PdfExtractor.extract_text/3` reads straight across the page, so two
+columns end up mixed line by line. `PdfExtractor.extract_text_boxes/3`
+first groups the lines that sit close together into boxes, then puts the
+boxes in reading order.
+
+```elixir
+{:ok, %{0 => boxes}} = PdfExtractor.extract_text_boxes(file, 0, line_margin: 2)
+Enum.map(boxes, & &1.text)
+# ["Text Example Bill", "Projeto de lei para:\nElixir Company",
+#  "Item\nTrabalho\nMais trabalho",
+#  "FATURA\n# 2025010002\nJun 21, 2025\n1 525,59 €", "Data:\nSaldo devedor:",
+#  "Quantidade\n1\n1", "Avaliar\n1 500,00 €\n25,59 €",
+#  "Quantia\n1 500,00 €\n25,59 €", "Subtotal:\nImposto (0%):\nTotal:",
+#  "1 525,59 €\n0,00 €\n1 525,59 €"]
+```
+
+Each column of the item table is one box here. Each box also has
+`:left`, `:top`, `:right` and `:bottom`.
+
+`:line_margin` sets how far apart two lines of one box can be, as a
+share of the height of a line. It defaults to `0.5`, which keeps
+paragraphs apart. The `2` above joins lines with a full blank line
+between them.
+
+On a page of prose, the default gives one box for each paragraph.
+
+```elixir
+book = "priv/fixtures/frankenstein-mary-shelley.pdf"
+{:ok, %{5 => paragraphs}} = PdfExtractor.extract_text_boxes(book, 5)
+Enum.map(paragraphs, &String.slice(&1.text, 0, 40))
+# ["Everything must have a beginning, to spe",
+#  "beginning must be linked to something th",
+#  "Many and long were the conversations bet",
+#  "to which I was a devout but nearly silen",
+#  "Night waned upon this talk, and even the"]
+```
+
+The first line of each paragraph here is indented, so it lands in a box
+of its own.
+
+| Option | Default | What it does |
+| --- | ---: | --- |
+| `:line_margin` | `0.5` | How far apart two lines of one box can be. |
+| `:char_margin` | `2.0` | How far apart two characters of one line can be. Lower it to keep close columns apart. |
+| `:word_margin` | `0.1` | The gap from which a space goes between two characters. |
+| `:line_overlap` | `0.5` | How much two characters must overlap in height to share a line. |
+| `:boxes_flow` | `0.5` | How the boxes are ordered, from `-1.0` (by horizontal position) to `1.0` (by vertical position). `false` orders them by where they start. |
+| `:detect_vertical` | `false` | Also finds text that runs down the page. |
+| `:all_texts` | `false` | Also reads the text inside figures. |
+
+## Fix doubled and look-alike characters
+
+Some PDFs draw each letter twice, a little apart, to make text look
+bold. The text then reads like `"TToottaall"`. Pass `dedupe_chars: true`
+to drop a character that is drawn again on top of itself.
+
+```elixir
+PdfExtractor.extract_text(file, 0, dedupe_chars: true)
+```
+
+Two such characters can be up to 1 point apart. Change that with
+`:dedupe_tolerance`.
+
+Some characters look like others but are not equal to them, such as the
+ligature `ﬁ` and the letters `fi`, or a full-width `Ａ` and `A`. A search
+for one does not find the other. Pass `unicode_norm: :nfkc` to turn
+them into the plain ones.
+
+```elixir
+PdfExtractor.extract_words(file, 0, unicode_norm: :nfkc)
+```
+
+`:unicode_norm` takes `:nfc`, `:nfd`, `:nfkc` or `:nfkd`. Use `:nfc` to
+join a letter and its accent into one character, and `:nfd` to split
+them.
+
+Both options work for text, words, searches, lines, characters and
+tables.
+
 ## Change how words are split
 
 PdfExtractor builds words from single characters. Two characters join

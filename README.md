@@ -13,6 +13,7 @@ binary and choose whole pages or a specific area.
 
 - Text from pages or areas
 - Words and lines with their positions, and optional font names and sizes
+- Blocks of text, such as paragraphs and columns, in reading order
 - Matches of a text search with their positions
 - Tables with their positions and rows of cells
 - Links, notes and other annotations

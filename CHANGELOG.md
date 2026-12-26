@@ -46,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add `extract_chars/3` and `extract_chars_from_binary/3` to get every character of a page with its box, font, colors and marked content tag.
 - Add `extract_images/3` and `extract_images_from_binary/3` to list the images of a page with their boxes, pixel sizes and color spaces.
 - Add `extract_shapes/3` and `extract_shapes_from_binary/3` to get the lines, rectangles and curves drawn on a page.
+- Add `:area_mode` option to the functions that take areas, apart from `render_pages/3`. `:crop` also keeps what the edge of an area cuts through, and `:outside` keeps what lies outside the area. The default, `:within`, works as before.
+- Add `extract_text_boxes/3` and `extract_text_boxes_from_binary/3` to get the blocks of text of a page, such as paragraphs and columns, in reading order.
+- Add `:dedupe_chars` and `:dedupe_tolerance` options to drop characters that are drawn twice on top of each other, and `:unicode_norm` to rewrite characters in a Unicode normal form.
+- Add `:repair`, `:repair_setting` and `:gs_path` options to all functions, to read a copy of the PDF that Ghostscript repairs first.
+- Add `strict: true` option to `extract_metadata/2` and `extract_metadata_from_binary/2` to get an error for metadata that cannot be read.
+- Fix `extract_metadata/2` returning a Python object for a metadata value that cannot be read. The value is now `nil`.
 
 ## [0.11.0] - 2026-10-18
 

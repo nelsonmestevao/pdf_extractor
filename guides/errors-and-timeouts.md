@@ -71,6 +71,53 @@ end
 Use the messages for diagnosis. Their wording can change across versions.
 `Exception.message/1` gives the full traceback.
 
+## Repair a damaged PDF
+
+Some files are damaged, or written in a way that pdfplumber cannot
+read. [Ghostscript](https://www.ghostscript.com) can often read them
+and write a clean copy. Pass `repair: true` to read that copy.
+
+```elixir
+PdfExtractor.extract_text("priv/fixtures/fatura.pdf", %{0 => {0, 110, 300, 160}}, repair: true)
+# {:ok, %{0 => "Projeto de lei para:\nElixir Company"}}
+```
+
+Every function takes the option. The machine that runs the server must
+have Ghostscript. Without it, the call returns an error.
+
+```elixir
+{:error, %Pythonx.Error{} = error} =
+  PdfExtractor.extract_text("priv/fixtures/fatura.pdf", 0, repair: true)
+
+error.lines |> List.last() |> String.split("\n") |> hd()
+# "Exception: Cannot find Ghostscript, which is required for repairs."
+```
+
+Pass `:gs_path` if the program is not on the `PATH`.
+
+A repair costs time. Ghostscript reads and writes the whole document
+for each call, even when you ask for one page. Try the plain call first
+and repair only when it fails.
+
+```elixir
+read = fn file ->
+  with {:error, _exception} <- PdfExtractor.extract_text(file) do
+    PdfExtractor.extract_text(file, [], repair: true, timeout: 60_000)
+  end
+end
+```
+
+Know these limits before you use it on files from strangers.
+
+- Ghostscript runs as its own program. The
+  [memory limits](deployment.md#limit-memory-use) do not cover what it
+  reads.
+- It gets the `:password` on its command line, where other users of the
+  machine may see it.
+- A copy can differ from the file. Its metadata has new dates and names
+  Ghostscript as the producer. The `:ebook` and `:screen` values of
+  `:repair_setting` shrink images.
+
 ## Check the page number
 
 The sample has one page. PdfExtractor skips numbers outside the range
