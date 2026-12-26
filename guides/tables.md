@@ -207,10 +207,16 @@ step. They take PDF points, except the two word counts.
 | `:min_words_vertical` | `3` | With `:text`, the number of words that must line up to make a vertical line. |
 | `:min_words_horizontal` | `1` | With `:text`, the number of words that must line up to make a horizontal line. |
 | `:text_x_tolerance` | `3` | The widest gap between two characters of one word. |
-| `:text_y_tolerance` | `3` | The largest height difference between two characters of one word. |
+| `:text_y_tolerance` | `3` | How far apart the tops of two characters of one line can be. |
 
 The snap, join and intersection options also come with an `_x_` and a
 `_y_` form, such as `:snap_x_tolerance`, to set one direction only.
+
+Every [word option](text-and-words.md#change-how-words-are-split) works
+for tables under a `text_` prefix. For example,
+`text_keep_blank_chars: true` keeps drawn spaces inside the words that
+the `:text` strategy lines up. Pass `text_layout: true` to keep the
+spaces and line breaks that show where the text sits in each cell.
 
 Change one option at a time and compare the rows. On this invoice, the
 header is made of four shapes that touch. With no room for error, only

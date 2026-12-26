@@ -87,6 +87,6 @@ defmodule PdfExtractor.Bench.Suites.Concurrency do
 
   # Raises on failure, so an error cannot pass as a fast success.
   defp extract_directly do
-    %{@page => _text} = PdfPlumber.extract_text(@book, @page, %{layout: false, password: nil})
+    %{@page => _text} = PdfPlumber.extract_text(@book, @page, %{text: %{}, password: nil})
   end
 end

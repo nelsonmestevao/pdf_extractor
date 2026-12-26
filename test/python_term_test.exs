@@ -46,6 +46,10 @@ defmodule PdfExtractor.PythonTermTest do
     assert round_trip("[['a', None], [None, 'nil']]") == [["a", nil], [nil, "nil"]]
   end
 
+  test "turns True and False into booleans and keeps the strings" do
+    assert round_trip("[True, False, 'true', (False, None)]") == [true, false, "true", {false, nil}]
+  end
+
   test "keeps text outside ASCII" do
     assert round_trip(~S|["Söhne €", "\u2702", "e\u0301", "日本語", "\U0001F600", "\x00"]|) ==
              ["Söhne €", "\u2702", "e\u0301", "日本語", "\u{1F600}", <<0>>]
