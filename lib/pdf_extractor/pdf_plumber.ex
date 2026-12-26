@@ -259,9 +259,69 @@ defmodule PdfExtractor.PdfPlumber do
 
   def color_values(color):
       # Gray, RGB or CMYK. A pattern, for one, has no list of numbers.
+      if type(color) in (int, float):
+          return [float(color)]
       if isinstance(color, (tuple, list)) and color and all(type(part) in (int, float) for part in color):
           return [float(part) for part in color]
       return None
+
+  def edges(item):
+      return (float(item["x0"]), float(item["top"]), float(item["x1"]), float(item["bottom"]))
+
+  def whole(value):
+      return value if type(value) is int else None
+
+  def string(value):
+      return value if isinstance(value, str) else None
+
+  def literal_name(literal):
+      # The name of a PDF name object. One that is not UTF-8 stays as bytes.
+      name = getattr(literal, "name", None)
+      return name.decode("latin-1") if isinstance(name, bytes) else string(name)
+
+  def extract_chars(page, options):
+      return encode_term([
+          (
+              char["text"], *edges(char), font_name(char["fontname"]), float(char["size"]), bool(char["upright"]),
+              color_values(char["non_stroking_color"]), color_values(char["stroking_color"]),
+              whole(char.get("mcid")), string(char.get("tag")),
+          )
+          for char in page.chars
+      ])
+
+  def extract_images(page, options):
+      return encode_term([image_values(image) for image in page.images])
+
+  # The short names that an image inside the page content can use.
+  INLINE_COLOR_SPACES = {"G": "DeviceGray", "RGB": "DeviceRGB", "CMYK": "DeviceCMYK", "I": "Indexed"}
+
+  def image_values(image):
+      size = image.get("srcsize")
+      width, height = size if isinstance(size, (tuple, list)) and len(size) == 2 else (None, None)
+      # A name, or a list that starts with one. Either can be behind a reference.
+      space = pdftypes.resolve1(image.get("colorspace"))
+      for _ in range(2):
+          if isinstance(space, list):
+              space = pdftypes.resolve1(space[0]) if space else None
+      space = literal_name(space)
+      # pdfminer names an image inside the page content after its place in memory.
+      inline = getattr(image.get("stream"), "objid", None) is None
+      return (
+          None if inline else string(image.get("name")), *edges(image),
+          whole(pdftypes.resolve1(width)), whole(pdftypes.resolve1(height)), whole(pdftypes.resolve1(image.get("bits"))),
+          INLINE_COLOR_SPACES.get(space, space) if inline else space, bool(image.get("imagemask")),
+      )
+
+  def extract_shapes(page, options):
+      return encode_term([
+          (
+              kind, *edges(shape), float(shape.get("linewidth") or 0), bool(shape.get("stroke")), bool(shape.get("fill")),
+              color_values(shape.get("stroking_color")), color_values(shape.get("non_stroking_color")),
+              [(float(x), float(y)) for x, y in shape.get("pts") or []],
+          )
+          for kind in ("line", "rect", "curve")
+          for shape in page.objects.get(kind, [])
+      ])
 
   def search(page, options):
       matches = page.search(
@@ -300,9 +360,8 @@ defmodule PdfExtractor.PdfPlumber do
   def annotation(annot):
       data = annot["data"]
       action = data.get("A")
-      subtype = data.get("Subtype")
       return (
-          getattr(subtype, "name", None),
+          literal_name(data.get("Subtype")),
           text_string(action.get("URI")) if isinstance(action, dict) else None,
           text_string(data.get("T")),
           text_string(data.get("Contents")),
@@ -573,6 +632,46 @@ defmodule PdfExtractor.PdfPlumber do
     |> decode_pages(&decode_annotation/1)
   end
 
+  @spec extract_chars(file_path :: String.t(), PdfExtractor.pages(), options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.character()) | list(list(PdfExtractor.character()))
+          }
+  def extract_chars(file_path, pages, options) do
+    file_path |> from_file(pages, "extract_chars", options) |> decode_pages(&decode_char/1)
+  end
+
+  @spec extract_chars_from_binary(binary(), PdfExtractor.pages(), options()) ::
+          %{
+            PdfExtractor.page() => list(PdfExtractor.character()) | list(list(PdfExtractor.character()))
+          }
+  def extract_chars_from_binary(binary, pages, options) do
+    binary |> from_binary(pages, "extract_chars", options) |> decode_pages(&decode_char/1)
+  end
+
+  @spec extract_images(file_path :: String.t(), PdfExtractor.pages(), options()) ::
+          %{PdfExtractor.page() => list(PdfExtractor.image()) | list(list(PdfExtractor.image()))}
+  def extract_images(file_path, pages, options) do
+    file_path |> from_file(pages, "extract_images", options) |> decode_pages(&decode_image/1)
+  end
+
+  @spec extract_images_from_binary(binary(), PdfExtractor.pages(), options()) ::
+          %{PdfExtractor.page() => list(PdfExtractor.image()) | list(list(PdfExtractor.image()))}
+  def extract_images_from_binary(binary, pages, options) do
+    binary |> from_binary(pages, "extract_images", options) |> decode_pages(&decode_image/1)
+  end
+
+  @spec extract_shapes(file_path :: String.t(), PdfExtractor.pages(), options()) ::
+          %{PdfExtractor.page() => list(PdfExtractor.shape()) | list(list(PdfExtractor.shape()))}
+  def extract_shapes(file_path, pages, options) do
+    file_path |> from_file(pages, "extract_shapes", options) |> decode_pages(&decode_shape/1)
+  end
+
+  @spec extract_shapes_from_binary(binary(), PdfExtractor.pages(), options()) ::
+          %{PdfExtractor.page() => list(PdfExtractor.shape()) | list(list(PdfExtractor.shape()))}
+  def extract_shapes_from_binary(binary, pages, options) do
+    binary |> from_binary(pages, "extract_shapes", options) |> decode_pages(&decode_shape/1)
+  end
+
   @spec extract_tables(file_path :: String.t(), PdfExtractor.pages(), table_options()) ::
           %{PdfExtractor.page() => list(PdfExtractor.table()) | list(list(PdfExtractor.table()))}
   def extract_tables(file_path, pages, options) do
@@ -724,6 +823,56 @@ defmodule PdfExtractor.PdfPlumber do
 
   defp decode_text_line({text, left, top, right, bottom}) do
     %{text: text, left: left, top: top, right: right, bottom: bottom}
+  end
+
+  defp decode_char({text, left, top, right, bottom, font_name, font_size, upright, fill_color, stroke_color, mcid, tag}) do
+    %{
+      text: text,
+      left: left,
+      top: top,
+      right: right,
+      bottom: bottom,
+      font_name: font_name,
+      font_size: font_size,
+      upright: upright,
+      fill_color: fill_color,
+      stroke_color: stroke_color,
+      mcid: mcid,
+      tag: tag
+    }
+  end
+
+  defp decode_image({name, left, top, right, bottom, pixel_width, pixel_height, bits, color_space, mask}) do
+    %{
+      name: name,
+      left: left,
+      top: top,
+      right: right,
+      bottom: bottom,
+      pixel_width: pixel_width,
+      pixel_height: pixel_height,
+      bits: bits,
+      color_space: color_space,
+      mask: mask
+    }
+  end
+
+  @shape_types %{"line" => :line, "rect" => :rect, "curve" => :curve}
+
+  defp decode_shape({type, left, top, right, bottom, line_width, stroke, fill, stroke_color, fill_color, points}) do
+    %{
+      type: Map.fetch!(@shape_types, type),
+      left: left,
+      top: top,
+      right: right,
+      bottom: bottom,
+      line_width: line_width,
+      stroke: stroke,
+      fill: fill,
+      stroke_color: stroke_color,
+      fill_color: fill_color,
+      points: points
+    }
   end
 
   defp decode_annotation({subtype, uri, title, contents, left, top, right, bottom}) do

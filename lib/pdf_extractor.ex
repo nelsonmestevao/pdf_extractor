@@ -158,6 +158,64 @@ defmodule PdfExtractor do
         }
 
   @typedoc """
+  A character: its text, the edges of its box in PDF points, its font and its colors. `:upright` is
+  `false` for a character that is rotated. `:mcid` and `:tag` are the number and the name of the
+  marked content that the character is in, when the PDF is tagged.
+  """
+  @type character :: %{
+          text: String.t(),
+          left: float(),
+          right: float(),
+          top: float(),
+          bottom: float(),
+          font_name: String.t(),
+          font_size: float(),
+          upright: boolean(),
+          fill_color: color(),
+          stroke_color: color(),
+          mcid: non_neg_integer() | nil,
+          tag: String.t() | nil
+        }
+
+  @typedoc """
+  An image on a page: the edges of the box it is drawn in, in PDF points, and what the PDF says
+  about the picture it holds. `:pixel_width` and `:pixel_height` are the size of the picture,
+  `:bits` the number of bits for each color part, and `:mask` is `true` for a stencil that only
+  says where to paint.
+  """
+  @type image :: %{
+          name: String.t() | nil,
+          left: float(),
+          right: float(),
+          top: float(),
+          bottom: float(),
+          pixel_width: pos_integer() | nil,
+          pixel_height: pos_integer() | nil,
+          bits: pos_integer() | nil,
+          color_space: String.t() | nil,
+          mask: boolean()
+        }
+
+  @typedoc """
+  A line, rectangle or curve drawn on a page: the edges of the box around it in PDF points, how it
+  is painted, and the points it goes through as `{x, y}`. A curve lists the points where each of its
+  parts ends.
+  """
+  @type shape :: %{
+          type: :line | :rect | :curve,
+          left: float(),
+          right: float(),
+          top: float(),
+          bottom: float(),
+          line_width: float(),
+          stroke: boolean(),
+          fill: boolean(),
+          stroke_color: color(),
+          fill_color: color(),
+          points: [{float(), float()}]
+        }
+
+  @typedoc """
   A match of `search/4`: the text that matched and the edges of the box around it in PDF points.
   `:groups` has the text of each group of a regular expression, or `nil` for a group that matched
   nothing.
@@ -1075,6 +1133,289 @@ defmodule PdfExtractor do
   def extract_words_from_binary(binary, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_word_opts!(opts)
     call(name, :extract_words_from_binary, [binary, pages, word_options(opts)], timeout)
+  end
+
+  @doc """
+  Reads every character and its position from a PDF file and returns `{:ok, by_page}`.
+
+  Each page number maps to a list of characters in the order the PDF draws
+  them. A list of areas gives one list per area, with the characters that
+  are fully inside it. A page or area with none gives `[]`.
+
+  Use this when words are too coarse, for example to find a superscript by
+  its size or to measure the gap between two letters. For most work,
+  `extract_words/3` is easier and returns far less data.
+
+  Each character is a map with these keys.
+
+  - `:text` is the character. It can be more than one letter, as for a
+    ligature or for text that the PDF gives as ActualText.
+  - `:left`, `:top`, `:right` and `:bottom` are the edges of its box in
+    PDF points.
+  - `:font_name` is the name of its font, without tags such as
+    `ABCDEF+`, and `:font_size` its size in points.
+  - `:upright` is `false` when the character is rotated.
+  - `:fill_color` and `:stroke_color` are lists of numbers from `0.0` to
+    `1.0`: one for gray, three for red, green and blue, or four for cyan,
+    magenta, yellow and black. A color that is not a list of numbers,
+    such as a pattern, gives `nil`.
+  - `:mcid` and `:tag` are the number and the name of the marked content
+    that the character is in, such as `"P"` for a paragraph. Both are
+    `nil` in a PDF without tags.
+
+  Spaces that the PDF draws are characters too. Positions stay relative
+  to the page even when you select an area.
+
+  Returns `{:error, exception}` if the server cannot read the file or
+  process the selection. See `extract_text/3` for pages, areas, shared
+  options and errors.
+
+  ## Examples
+
+    Read the characters of a title.
+
+      iex> {:ok, %{1 => chars}} =
+      ...>   PdfExtractor.extract_chars("priv/fixtures/frankenstein-mary-shelley.pdf", %{
+      ...>     1 => {0, 0, 612, 190}
+      ...>   })
+      ...>
+      ...> Enum.map_join(chars, & &1.text)
+      "Frankenstein"
+      iex> hd(chars)
+      %{
+        text: "F",
+        left: 76.99218429199217,
+        top: 102.2249957406251,
+        right: 86.02218391574218,
+        bottom: 132.22499449062502,
+        font_name: "LeagueGothic-Regular",
+        font_size: 29.999998749999918,
+        upright: true,
+        fill_color: [0.0, 0.0, 0.0],
+        stroke_color: [0.0, 0.0, 0.0],
+        mcid: nil,
+        tag: nil
+      }
+
+  """
+  @spec extract_chars(file_path :: String.t(), pages(), [option()]) :: result([character()])
+  def extract_chars(file_path, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
+    call(name, :extract_chars, [file_path, pages, %{password: password}], timeout)
+  end
+
+  @doc """
+  Reads every character and its position from PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with a list of character maps per page or one
+  list per area. Returns `{:error, exception}` if the server cannot read
+  the binary or process the selection.
+
+  See `extract_chars/3` for the character fields, and `extract_text/3`
+  for pages, areas, shared options and errors.
+
+  ## Examples
+
+      iex> content = File.read!("priv/fixtures/fatura.pdf")
+      ...> {:ok, %{0 => chars}} = PdfExtractor.extract_chars_from_binary(content, 0)
+      ...> {length(chars), chars |> Enum.take(4) |> Enum.map_join(& &1.text)}
+      {249, "FATU"}
+
+  """
+  @spec extract_chars_from_binary(binary(), pages(), [option()]) :: result([character()])
+  def extract_chars_from_binary(binary, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
+    call(name, :extract_chars_from_binary, [binary, pages, %{password: password}], timeout)
+  end
+
+  @doc """
+  Lists the images of a PDF file and returns `{:ok, by_page}`.
+
+  Each page number maps to a list of images in the order the PDF draws
+  them. A list of areas gives one list per area, with the images that are
+  fully inside it. A page or area with none gives `[]`.
+
+  Each image is a map with these keys.
+
+  - `:name` is the name that the page gives the image, such as `"Im0"`.
+    It is `nil` for an image that is written inside the page content.
+  - `:left`, `:top`, `:right` and `:bottom` are the edges of the box that
+    the image is drawn in, in PDF points.
+  - `:pixel_width` and `:pixel_height` are the size of the picture
+    itself, in pixels.
+  - `:bits` is the number of bits for each color part of a pixel.
+  - `:color_space` is the name of the color space, such as `"DeviceRGB"`
+    or `"DeviceGray"`.
+  - `:mask` is `true` for a stencil, an image that only says where to
+    paint the current color.
+
+  A value that the PDF does not give is `nil`.
+
+  The result describes each image but does not hold the picture. To get
+  the picture, pass the box of the image as an area to `render_pages/3`.
+  That draws that part of the page, with anything that is drawn over the
+  image.
+
+  Returns `{:error, exception}` if the server cannot read the file or
+  process the selection. See `extract_text/3` for pages, areas, shared
+  options and errors.
+
+  ## Examples
+
+    List the images of a page.
+
+      iex> PdfExtractor.extract_images("priv/fixtures/frankenstein-mary-shelley.pdf", 0)
+      {:ok,
+       %{
+         0 => [
+           %{
+             name: "Image0",
+             left: 0.0,
+             top: 0.0,
+             right: 612.0,
+             bottom: 792.0,
+             pixel_width: 1600,
+             pixel_height: 2400,
+             bits: 8,
+             color_space: "DeviceRGB",
+             mask: false
+           }
+         ]
+       }}
+
+    Render an image at the size of its picture.
+
+      iex> file = "priv/fixtures/frankenstein-mary-shelley.pdf"
+      ...> {:ok, %{1 => [image]}} = PdfExtractor.extract_images(file, 1)
+      ...> box = {image.left, image.top, image.right, image.bottom}
+      ...>
+      ...> {:ok, %{1 => png}} =
+      ...>   PdfExtractor.render_pages(file, %{1 => box}, width: image.pixel_width)
+      ...>
+      ...> <<_::binary-size(16), width::32, height::32, _::binary>> = png
+      ...> {width, height}
+      {170, 135}
+
+  """
+  @spec extract_images(file_path :: String.t(), pages(), [option()]) :: result([image()])
+  def extract_images(file_path, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
+    call(name, :extract_images, [file_path, pages, %{password: password}], timeout)
+  end
+
+  @doc """
+  Lists the images of PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with a list of image maps per page or one list
+  per area. Returns `{:error, exception}` if the server cannot read the
+  binary or process the selection.
+
+  See `extract_images/3` for the image fields, and `extract_text/3` for
+  pages, areas, shared options and errors.
+
+  ## Examples
+
+      iex> content = File.read!("priv/fixtures/frankenstein-mary-shelley.pdf")
+      ...> {:ok, %{1 => [image]}} = PdfExtractor.extract_images_from_binary(content, 1)
+      ...> {image.name, image.pixel_width, image.pixel_height}
+      {"X5", 170, 135}
+
+  """
+  @spec extract_images_from_binary(binary(), pages(), [option()]) :: result([image()])
+  def extract_images_from_binary(binary, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
+    call(name, :extract_images_from_binary, [binary, pages, %{password: password}], timeout)
+  end
+
+  @doc """
+  Reads the lines, rectangles and curves drawn on a PDF file and returns `{:ok, by_page}`.
+
+  Each page number maps to a list of shapes: first the lines, then the
+  rectangles, then the curves, each group in the order the PDF draws it.
+  A list of areas gives one list per area, with the shapes that are fully
+  inside it. A page or area with none gives `[]`.
+
+  Each shape is a map with these keys.
+
+  - `:type` is `:line` for a straight line, `:rect` for a rectangle and
+    `:curve` for any other path.
+  - `:left`, `:top`, `:right` and `:bottom` are the edges of the box
+    around it in PDF points. A line that runs straight across or down
+    has a box with no height or no width.
+  - `:stroke` is `true` when its outline is drawn and `:fill` when its
+    inside is painted.
+  - `:line_width` is the width of the outline in points.
+  - `:stroke_color` and `:fill_color` are lists of numbers from `0.0` to
+    `1.0`, as for words, or `nil`. A color counts only when `:stroke` or
+    `:fill` is `true`.
+  - `:points` is the list of points the shape goes through, each as
+    `{x, y}` in PDF points from the top left of the page. For a curve,
+    these are the points where each of its parts ends, and the box goes
+    around those points. A bend between two of them can reach outside it.
+
+  These are the shapes that `extract_tables/3` builds tables from. Use
+  them to see why a table is found or missed, or to pass their edges as
+  `:explicit_vertical_lines` and `:explicit_horizontal_lines`.
+
+  Returns `{:error, exception}` if the server cannot read the file or
+  process the selection. See `extract_text/3` for pages, areas, shared
+  options and errors.
+
+  ## Examples
+
+    Count the shapes of each type on a page.
+
+      iex> {:ok, %{0 => shapes}} = PdfExtractor.extract_shapes("priv/fixtures/fatura.pdf", 0)
+      ...> Enum.frequencies_by(shapes, & &1.type)
+      %{curve: 3, rect: 2}
+
+    Read one of the rectangles behind the header of a table.
+
+      iex> {:ok, %{0 => [rect | _]}} = PdfExtractor.extract_shapes("priv/fixtures/fatura.pdf", 0)
+      ...> rect
+      %{
+        type: :rect,
+        left: 357.75,
+        top: 190.5,
+        right: 432.75,
+        bottom: 211.5,
+        line_width: 0.0,
+        stroke: false,
+        fill: true,
+        stroke_color: [0.0],
+        fill_color: [0.22745098, 0.22745098, 0.22745098],
+        points: [{357.75, 190.5}, {432.75, 190.5}, {432.75, 211.5}, {357.75, 211.5}]
+      }
+
+  """
+  @spec extract_shapes(file_path :: String.t(), pages(), [option()]) :: result([shape()])
+  def extract_shapes(file_path, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
+    call(name, :extract_shapes, [file_path, pages, %{password: password}], timeout)
+  end
+
+  @doc """
+  Reads the lines, rectangles and curves drawn on PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with a list of shape maps per page or one list
+  per area. Returns `{:error, exception}` if the server cannot read the
+  binary or process the selection.
+
+  See `extract_shapes/3` for the shape fields, and `extract_text/3` for
+  pages, areas, shared options and errors.
+
+  ## Examples
+
+      iex> content = File.read!("priv/fixtures/fatura.pdf")
+      ...> {:ok, %{1 => shapes}} = PdfExtractor.extract_shapes_from_binary(content, 1)
+      ...> Enum.frequencies_by(shapes, & &1.type)
+      %{curve: 2, line: 2, rect: 735}
+
+  """
+  @spec extract_shapes_from_binary(binary(), pages(), [option()]) :: result([shape()])
+  def extract_shapes_from_binary(binary, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name, password: password} = validate_opts!(opts)
+    call(name, :extract_shapes_from_binary, [binary, pages, %{password: password}], timeout)
   end
 
   @doc """
