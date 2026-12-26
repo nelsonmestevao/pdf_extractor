@@ -16,6 +16,19 @@ defmodule PdfExtractor.PythonTerm do
   def write_term(out, value):
       if isinstance(value, float):
           out += struct.pack(">Bd", 70, value)
+      elif value is True:
+          out += b"w\\x04true"
+      elif value is False:
+          out += b"w\\x05false"
+      elif isinstance(value, int):
+          if 0 <= value <= 255:
+              out += struct.pack(">BB", 97, value)
+          elif -2147483648 <= value <= 2147483647:
+              out += struct.pack(">Bi", 98, value)
+          else:
+              digits = abs(value).to_bytes((abs(value).bit_length() + 7) // 8, "little")
+              out += struct.pack(">BIB", 111, len(digits), value < 0)
+              out += digits
       elif isinstance(value, str):
           text = value.encode("utf-8")
           out += struct.pack(">BI", 109, len(text))
@@ -37,7 +50,8 @@ defmodule PdfExtractor.PythonTerm do
   """
 
   @doc """
-  Python source of `encode_term(value)`, which takes floats, strings, `None`, tuples and lists.
+  Python source of `encode_term(value)`, which takes floats, integers, strings, booleans, `None`,
+  tuples and lists.
   """
   @spec encoder() :: String.t()
   def encoder, do: @encoder

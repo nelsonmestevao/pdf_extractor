@@ -123,6 +123,9 @@ a small server.
 stream on its own. It does not cover `PdfExtractor.render_pages/3`,
 where a different library unpacks the streams.
 
+With `repair: true`, [Ghostscript](errors-and-timeouts.md#repair-a-damaged-pdf)
+reads the file first, as a separate program. Neither limit covers it.
+
 These limits stop some hostile files, not all. A PDF of a few hundred
 bytes can still use up the memory or keep the server busy for minutes,
 in every function. If you accept files from strangers, run PdfExtractor
