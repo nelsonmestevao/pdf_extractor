@@ -46,6 +46,17 @@ defmodule PdfExtractor.PythonTermTest do
     assert round_trip("[['a', None], [None, 'nil']]") == [["a", nil], [nil, "nil"]]
   end
 
+  test "turns True and False into booleans and keeps the strings" do
+    assert round_trip("[True, False, 'true', (False, None)]") == [true, false, "true", {false, nil}]
+  end
+
+  test "keeps integers of any size, apart from floats" do
+    integers = [0, 1, 255, 256, -1, -256, 2_147_483_647, -2_147_483_648, 2_147_483_648, -2_147_483_649]
+    assert round_trip(inspect(integers)) == integers
+    assert round_trip("[2 ** 64, -(2 ** 64), 10 ** 700, -(10 ** 700)]") == [2 ** 64, -(2 ** 64), 10 ** 700, -(10 ** 700)]
+    assert "[1, 1.0]" |> round_trip() |> Enum.map(&is_integer/1) == [true, false]
+  end
+
   test "keeps text outside ASCII" do
     assert round_trip(~S|["Söhne €", "\u2702", "e\u0301", "日本語", "\U0001F600", "\x00"]|) ==
              ["Söhne €", "\u2702", "e\u0301", "日本語", "\u{1F600}", <<0>>]

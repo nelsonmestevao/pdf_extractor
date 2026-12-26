@@ -102,6 +102,8 @@ defmodule PdfExtractor.MixProject do
       "guides/pages-and-areas.md",
       "guides/text-and-words.md",
       "guides/tables.md",
+      "guides/links-and-annotations.md",
+      "guides/characters-images-and-shapes.md",
       "guides/rendering.md",
       "guides/errors-and-timeouts.md",
       "guides/deployment.md"

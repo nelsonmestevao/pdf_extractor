@@ -76,6 +76,188 @@ This assumes the label exists and the amount ends the line. If
 `Enum.find/2` returns `nil`, skip the lookup. If another field follows the
 amount, use its left edge as a cutoff.
 
+## Search for text
+
+Use `PdfExtractor.search/4` when you know what the text says and want to
+know where it is. The pattern is plain text by default.
+
+```elixir
+{:ok, %{0 => [match]}} = PdfExtractor.search(file, "Elixir Company", 0)
+match
+# %{text: "Elixir Company", left: 48.0, top: 139.89225,
+#   right: 118.866375, bottom: 149.64225, groups: []}
+```
+
+Each match has the edges of the box around it, like a word. The search
+reads the same lines as `PdfExtractor.extract_text/3`, with one space
+between words, so a match can cover several words but not two lines.
+
+Pass `regex: true` to use a regular expression. The text of each group
+comes back in `:groups`.
+
+```elixir
+{:ok, %{0 => [date]}} =
+  PdfExtractor.search(file, ~S"Data: (\w+) (\d+), (\d+)", 0, regex: true)
+
+date.groups
+# ["Jun", "21", "2025"]
+```
+
+To get only the value after a label, wrap the value in a group and pass
+its number as `:main_group`. The match then has the text and the box of
+that group alone.
+
+```elixir
+{:ok, %{0 => [total]}} =
+  PdfExtractor.search(file, "(?m)^Total: (.+)$", 0, regex: true, main_group: 1)
+
+{total.text, total.left}
+# {"1 525,59 €", 522.0}
+```
+
+Python runs the pattern, so the syntax is the one of its
+[`re`](https://docs.python.org/3/library/re.html) module. `^` and `$`
+match the start and the end of the whole text. The `(?m)` at the start
+makes them match at each line. Pass `case_sensitive: false` to ignore
+the case of letters.
+
+Use the box as an [area](pages-and-areas.md) to check a match by eye.
+
+```elixir
+box = {total.left, total.top, total.right, total.bottom}
+{:ok, %{0 => png}} = PdfExtractor.render_pages(file, %{0 => box}, resolution: 144)
+File.write!("total.png", png)
+# :ok
+```
+
+## Read a page line by line
+
+Use `PdfExtractor.extract_text_lines/3` to get each line of text with
+its box. The lines are the same as in `PdfExtractor.extract_text/3`.
+
+```elixir
+{:ok, %{0 => lines}} = PdfExtractor.extract_text_lines(file, 0)
+Enum.find(lines, &String.starts_with?(&1.text, "Total:"))
+# %{text: "Total: 1 525,59 €", left: 438.0, top: 346.89225,
+#   right: 567.98746875, bottom: 356.64225}
+```
+
+The boxes let you split a page into columns. On this invoice, the lines
+that end before the middle of the page form the address block.
+
+```elixir
+lines |> Enum.filter(&(&1.right < 300)) |> Enum.map(& &1.text)
+# ["Projeto de lei para:", "Elixir Company"]
+```
+
+Pass `layout: true` to keep the gaps between columns inside each line.
+The spaces at both ends are removed unless you also pass `strip: false`.
+
+## Change how words are split
+
+PdfExtractor builds words from single characters. Two characters join
+when the gap between them is small enough, and a space ends a word.
+The word options change these rules. Take the total of the invoice,
+which has spaces inside the amount.
+
+```elixir
+total = %{0 => {430, 340, 580, 360}}
+texts = fn opts ->
+  {:ok, %{0 => words}} = PdfExtractor.extract_words(file, total, opts)
+  Enum.map(words, & &1.text)
+end
+
+texts.([])
+# ["Total:", "1", "525,59", "€"]
+```
+
+Pass `keep_blank_chars: true` to keep the spaces that the PDF draws
+inside a word. The amount is now one word with one box.
+
+```elixir
+texts.(keep_blank_chars: true)
+# ["Total:", "1 525,59 €"]
+```
+
+Pass `split_at_punctuation: true` to make a word of each punctuation
+mark, or a string to choose the marks.
+
+```elixir
+texts.(split_at_punctuation: ":")
+# ["Total", ":", "1", "525,59", "€"]
+```
+
+| Option | Default | What it does |
+| --- | ---: | --- |
+| `:x_tolerance` | `3` | The widest gap, in points, between two characters of one word. |
+| `:y_tolerance` | `3` | How far apart, in points, the tops of two characters of one line can be. |
+| `:x_tolerance_ratio`, `:y_tolerance_ratio` | none | The same limits as a share of the font size. |
+| `:keep_blank_chars` | `false` | Keeps drawn spaces inside words. |
+| `:split_at_punctuation` | `false` | Makes a word of each punctuation mark. |
+| `:expand_ligatures` | `true` | Turns a ligature such as `ﬁ` into its letters. |
+| `:use_text_flow` | `false` | Reads characters in the order the PDF draws them. |
+| `:line_dir`, `:char_dir` | `:ttb`, `:ltr` | The direction of lines, and of characters in a line. |
+| `:line_dir_rotated`, `:char_dir_rotated` | `:ltr`, `:ttb` | The same for text that is not upright. |
+
+The same options work with `PdfExtractor.extract_text/3`,
+`PdfExtractor.search/4` and `PdfExtractor.extract_text_lines/3`. For
+[tables](tables.md), add a `text_` prefix, as in `:text_keep_blank_chars`.
+
+If letters of one word come apart, raise `:x_tolerance`. If two words
+run together, lower it. A ratio such as `x_tolerance_ratio: 0.15` works
+better than points on pages that mix small and large text.
+
+## Read text that runs another way
+
+A direction is `:ttb` (top to bottom), `:btt`, `:ltr` (left to right) or
+`:rtl`. For a page written from right to left, pass `char_dir: :rtl`.
+
+Text that runs up the side of a page is not upright. By default its
+characters are read from top to bottom, which spells such a label
+backwards. Pass `char_dir_rotated: :btt` to read it from the bottom up.
+
+To see which words are rotated, pass `direction: true`. Each word gets
+`:upright` and `:direction`.
+
+```elixir
+{:ok, %{0 => [word | _]}} = PdfExtractor.extract_words(file, 0, direction: true)
+{word.text, word.upright, word.direction}
+# {"Text", true, :ltr}
+```
+
+## Tune the layout
+
+With `layout: true`, `:x_density` sets how many points make one
+character and `:y_density` how many make one line. The defaults are
+`7.25` and `13`. Lower `:x_density` to keep narrow columns apart.
+
+```elixir
+PdfExtractor.extract_text(file, total, layout: true)
+# {:ok, %{0 => "                     \n Total:      1 525,59 €"}}
+
+PdfExtractor.extract_text(file, total, layout: true, x_density: 4)
+# {:ok, %{0 => "                                      \n  Total:               1 525,59  €    "}}
+```
+
+`:layout_width_chars` and `:layout_height_chars` set the size of the
+text in characters and lines. `:x_shift` and `:y_shift` move the corner
+the layout measures from.
+
+## Find text by color
+
+Pass `color: true` to add `:fill_color` and `:stroke_color` to each
+word. A color is a list of numbers from `0.0` to `1.0`: one for gray,
+three for red, green and blue, or four for cyan, magenta, yellow and
+black. On this invoice, the table header is printed in white.
+
+```elixir
+{:ok, %{0 => colored}} = PdfExtractor.extract_words(file, 0, color: true)
+for %{fill_color: [1.0, 1.0, 1.0]} = word <- colored, do: word.text
+# ["Item", "Quantidade", "Avaliar", "Quantia"]
+```
+
+A change of color splits a word, as a change of font does.
+
 ## Find headings by font
 
 Pass `font: true` to add `:font_name` and `:font_size` to each word.
