@@ -707,7 +707,7 @@ defmodule PdfExtractorTest do
             {[case_sensitive: nil], ~r/expected :case_sensitive to be a boolean, got: nil/},
             {[main_group: -1], ~r/expected :main_group to be an integer of zero or more, got: -1/},
             {[main_group: 1.0], ~r/expected :main_group to be an integer of zero or more, got: 1.0/},
-            {[layout: true], ~r/unknown keys \[:layout\]/}
+            {[strip: true], ~r/unknown keys \[:strip\]/}
           ] do
         assert_raise ArgumentError, message, fn ->
           PdfExtractor.search(@test_file_path, "Total", 0, opts)
@@ -840,6 +840,381 @@ defmodule PdfExtractorTest do
         assert {:ok, by_page} = PdfExtractor.extract_text_lines_from_binary(content, pages, opts)
         assert PdfExtractor.extract_text_lines(@test_file_path, pages, opts) == {:ok, by_page}
       end
+    end
+  end
+
+  describe "word options" do
+    @item_area %{0 => {0, 215, 612, 235}}
+    @items_area %{0 => {0, 215, 612, 255}}
+    @item_words ["Trabalho", "1", "1", "500,00", "€", "1", "500,00", "€"]
+    @letters ["T", "r", "a", "b", "a", "l", "h", "o", "1", "1", "5", "0", "0", ",", "0", "0", "€"]
+
+    # A page with two ligatures, a line that runs up the page, and a line in red with a blue outline
+    # that turns black.
+    @styles_content """
+    BT /F1 12 Tf 72 700 Td (\\256nd a \\257ag) Tj ET
+    BT /F1 12 Tf 0 1 -1 0 300 400 Tm (Up the side) Tj ET
+    1 0 0 rg 0 0 1 RG BT /F1 12 Tf 72 600 Td (Red) Tj 0 g ( black) Tj ET
+    """
+
+    defp word_texts(file, pages, opts) do
+      assert {:ok, %{0 => words}} = PdfExtractor.extract_words(file, pages, opts)
+      Enum.map(words, & &1.text)
+    end
+
+    defp styles_pdf, do: build_pdf(@styles_content, font: true)
+
+    defp styles_words(opts) do
+      assert {:ok, %{0 => words}} = PdfExtractor.extract_words_from_binary(styles_pdf(), 0, opts)
+      words
+    end
+
+    test "the tolerances set how close the characters of a word are" do
+      assert word_texts(@test_file_path, @item_area, []) == @item_words
+      assert word_texts(@test_file_path, @item_area, x_tolerance: 3, y_tolerance: 3) == @item_words
+      assert word_texts(@test_file_path, @item_area, x_tolerance: nil) == @item_words
+
+      assert word_texts(@test_file_path, @item_area, x_tolerance: 0) == @letters ++ Enum.drop(@letters, 9)
+
+      assert word_texts(@test_file_path, @item_area, x_tolerance: 80) ==
+               ["Trabalho", "11", "500,00", "€1", "500,00", "€"]
+
+      # A ratio is times the size of the font, and replaces the tolerance in points.
+      assert word_texts(@test_file_path, @item_area, x_tolerance_ratio: 0, x_tolerance: 80) ==
+               word_texts(@test_file_path, @item_area, x_tolerance: 0)
+
+      assert word_texts(@test_file_path, @item_area, x_tolerance_ratio: 10) ==
+               ["Trabalho", "11", "500,00", "€1", "500,00", "€"]
+    end
+
+    test "the y tolerances set how close the lines of text are" do
+      two_lines = "Trabalho 1 1 500,00 € 1 500,00 €\nMais trabalho 1 25,59 € 25,59 €"
+
+      assert PdfExtractor.extract_text(@test_file_path, @items_area) == {:ok, %{0 => two_lines}}
+      assert PdfExtractor.extract_text(@test_file_path, @items_area, y_tolerance_ratio: 0.1) == {:ok, %{0 => two_lines}}
+
+      for opts <- [[y_tolerance: 20], [y_tolerance_ratio: 3, y_tolerance: 20]] do
+        assert {:ok, %{0 => one_line}} = PdfExtractor.extract_text(@test_file_path, @items_area, opts)
+        refute one_line =~ "\n"
+      end
+    end
+
+    test "keep_blank_chars keeps the spaces that the PDF draws inside words" do
+      assert word_texts(@test_file_path, @item_area, keep_blank_chars: true) ==
+               ["Trabalho", "1", "1 500,00 €", "1 500,00 €"]
+
+      assert word_texts(@test_file_path, @item_area, keep_blank_chars: false) == @item_words
+    end
+
+    test "split_at_punctuation makes a word of each punctuation mark" do
+      split = ["Trabalho", "1", "1", "500", ",", "00", "€", "1", "500", ",", "00", "€"]
+
+      assert word_texts(@test_file_path, @item_area, split_at_punctuation: true) == split
+      assert word_texts(@test_file_path, @item_area, split_at_punctuation: ",") == split
+      assert word_texts(@test_file_path, @item_area, split_at_punctuation: "€0") != split
+      assert word_texts(@test_file_path, @item_area, split_at_punctuation: ".") == @item_words
+      assert word_texts(@test_file_path, @item_area, split_at_punctuation: false) == @item_words
+      assert "€" in word_texts(@test_file_path, @item_area, split_at_punctuation: "€")
+    end
+
+    test "the directions set the order of lines and of characters" do
+      assert word_texts(@test_file_path, @item_area, char_dir: :rtl) ==
+               ["€", "00,005", "1", "€", "00,005", "1", "1", "ohlabarT"]
+
+      assert word_texts(@test_file_path, @item_area, line_dir: :btt, char_dir: :ltr) == @item_words
+      assert "lh" in word_texts(@test_file_path, @item_area, line_dir: :ltr, char_dir: :ttb)
+    end
+
+    test "returns an error for a line and a character direction on the same axis", %{pid: pid} do
+      for opts <- [[line_dir: :ltr], [char_dir: :btt], [line_dir_rotated: :btt, char_dir_rotated: :ttb]] do
+        assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_words(@test_file_path, @item_area, opts)
+        assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_text(@test_file_path, @item_area, opts)
+      end
+
+      assert Process.alive?(pid)
+    end
+
+    test "the rotated directions set how to read text that is not upright" do
+      texts = fn opts -> Enum.map(styles_words(opts), & &1.text) end
+
+      assert texts.([]) == ["find", "a", "flag", "edis", "eht", "pU", "Red", "black"]
+      assert texts.(char_dir_rotated: :ttb) == texts.([])
+
+      assert texts.(char_dir_rotated: :btt) == ["find", "a", "flag", "Up", "the", "side", "Red", "black"]
+
+      assert texts.(char_dir_rotated: :btt, line_dir_rotated: :rtl) ==
+               texts.(char_dir_rotated: :btt)
+    end
+
+    test "expand_ligatures turns a ligature into its letters" do
+      texts = fn opts -> Enum.map(styles_words(opts), & &1.text) end
+
+      assert ["find", "a", "flag" | _] = texts.(expand_ligatures: true)
+      assert ["ﬁnd", "a", "ﬂag" | _] = texts.(expand_ligatures: false)
+
+      assert {:ok, %{0 => "ﬁnd a ﬂag" <> _}} =
+               PdfExtractor.extract_text_from_binary(styles_pdf(), 0, expand_ligatures: false)
+    end
+
+    test "use_text_flow reads the characters in the order of the PDF" do
+      assert word_texts(@test_file_path, @item_area, use_text_flow: true) == @item_words
+      assert word_texts(@test_file_path, @item_area, use_text_flow: false) == @item_words
+
+      # The PDF draws the line on top after the one below it.
+      content = "BT /F1 12 Tf 72 600 Td (second) Tj ET BT /F1 12 Tf 72 700 Td (first) Tj ET"
+      pdf = build_pdf(content, font: true)
+
+      assert PdfExtractor.extract_text_from_binary(pdf, 0) == {:ok, %{0 => "first\nsecond"}}
+
+      assert PdfExtractor.extract_text_from_binary(pdf, 0, use_text_flow: true) ==
+               {:ok, %{0 => "second\nfirst"}}
+    end
+
+    test "color: true adds the fill and stroke colors of each word" do
+      assert [find, _a, _flag, _edis, _eht, _up, red, black] = styles_words(color: true)
+
+      assert {find.fill_color, find.stroke_color} == {[0.0], [0.0]}
+      assert {red.text, red.fill_color, red.stroke_color} == {"Red", [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]}
+      assert {black.text, black.fill_color, black.stroke_color} == {"black", [0.0], [0.0, 0.0, 1.0]}
+
+      assert Enum.sort(Map.keys(red)) == [:bottom, :fill_color, :left, :right, :stroke_color, :text, :top]
+    end
+
+    test "color: true splits a word where its color changes" do
+      content = "BT /F1 12 Tf 72 700 Td 1 0 0 rg (Red) Tj 0 0 1 rg (Blue) Tj ET"
+      pdf = build_pdf(content, font: true)
+
+      assert {:ok, %{0 => [%{text: "RedBlue"}]}} = PdfExtractor.extract_words_from_binary(pdf, 0)
+
+      assert {:ok, %{0 => [red, blue]}} = PdfExtractor.extract_words_from_binary(pdf, 0, color: true)
+      assert {red.text, red.fill_color} == {"Red", [1.0, 0.0, 0.0]}
+      assert {blue.text, blue.fill_color} == {"Blue", [0.0, 0.0, 1.0]}
+    end
+
+    test "color: true gives nil for a color that is not a list of numbers" do
+      content = "/Pattern cs /P1 scn BT /F1 12 Tf 72 700 Td (Hatched) Tj ET"
+      pdf = build_pdf(content, font: true)
+
+      assert {:ok, %{0 => [word]}} = PdfExtractor.extract_words_from_binary(pdf, 0, color: true)
+      assert {word.text, word.fill_color, word.stroke_color} == {"Hatched", nil, [0.0]}
+    end
+
+    test "direction: true adds whether each word is upright and the way it reads" do
+      assert [find, _a, _flag, edis | _] = styles_words(direction: true)
+
+      assert {find.upright, find.direction} == {true, :ltr}
+      assert {edis.upright, edis.direction} == {false, :ttb}
+
+      assert [_, _, _, up | _] = styles_words(direction: true, char_dir_rotated: :btt)
+      assert {up.text, up.upright, up.direction} == {"Up", false, :btt}
+
+      assert Enum.sort(Map.keys(find)) == [:bottom, :direction, :left, :right, :text, :top, :upright]
+    end
+
+    test "font, color and direction work together" do
+      assert {:ok, %{0 => [word | _]}} =
+               PdfExtractor.extract_words(@test_file_path, @item_area, font: true, color: true, direction: true)
+
+      assert word == %{
+               text: "Trabalho",
+               left: 44.25,
+               right: 85.3381875,
+               top: 221.64225,
+               bottom: 231.39225,
+               font_name: "NimbusSans-Bold",
+               font_size: 9.75,
+               fill_color: [0.2, 0.2, 0.2],
+               stroke_color: [0.2, 0.2, 0.2],
+               upright: true,
+               direction: :ltr
+             }
+
+      assert {:ok, %{0 => [with_font | _]}} =
+               PdfExtractor.extract_words(@test_file_path, @item_area, font: true, direction: true)
+
+      assert with_font == Map.drop(word, [:fill_color, :stroke_color])
+    end
+
+    test "word options apply together with font: true" do
+      assert {:ok, %{0 => words}} =
+               PdfExtractor.extract_words(@test_file_path, @item_area, font: true, keep_blank_chars: true)
+
+      assert Enum.map(words, &{&1.text, &1.font_name}) == [
+               {"Trabalho", "NimbusSans-Bold"},
+               {"1", "NimbusSans-Regular"},
+               {"1 500,00 €", "NimbusSans-Regular"},
+               {"1 500,00 €", "NimbusSans-Regular"}
+             ]
+    end
+
+    test "the binary version takes the same options" do
+      content = File.read!(@test_file_path)
+      opts = [split_at_punctuation: ",", keep_blank_chars: true, color: true, direction: true]
+
+      assert {:ok, words} = PdfExtractor.extract_words_from_binary(content, @item_area, opts)
+      assert PdfExtractor.extract_words(@test_file_path, @item_area, opts) == {:ok, words}
+    end
+
+    test "raises for invalid values" do
+      for {opts, message} <- [
+            {[x_tolerance: -1], ~r/expected :x_tolerance to be a number of zero or more, got: -1/},
+            {[y_tolerance: "3"], ~r/expected :y_tolerance to be a number of zero or more, got: "3"/},
+            {[x_tolerance_ratio: -0.1], ~r/expected :x_tolerance_ratio to be a number of zero or more/},
+            {[y_tolerance_ratio: :auto], ~r/expected :y_tolerance_ratio to be a number of zero or more/},
+            {[keep_blank_chars: 1], ~r/expected :keep_blank_chars to be a boolean, got: 1/},
+            {[use_text_flow: "yes"], ~r/expected :use_text_flow to be a boolean/},
+            {[expand_ligatures: 0], ~r/expected :expand_ligatures to be a boolean/},
+            {[line_dir: :up], ~r/expected :line_dir to be one of \[:ttb, :btt, :ltr, :rtl\], got: :up/},
+            {[char_dir: "rtl"], ~r/expected :char_dir to be one of/},
+            {[line_dir_rotated: :down], ~r/expected :line_dir_rotated to be one of/},
+            {[char_dir_rotated: 1], ~r/expected :char_dir_rotated to be one of/},
+            {[split_at_punctuation: :all], ~r/expected :split_at_punctuation to be a boolean or a string, got: :all/},
+            {[split_at_punctuation: <<255>>], ~r/expected :split_at_punctuation to be a boolean or a string/}
+          ],
+          function <- [:extract_words, :extract_text, :extract_text_lines] do
+        assert_raise ArgumentError, message, fn ->
+          apply(PdfExtractor, function, [@test_file_path, 0, opts])
+        end
+      end
+
+      for {opts, message} <- [
+            {[color: nil], ~r/expected :color to be a boolean, got: nil/},
+            {[direction: :ltr], ~r/expected :direction to be a boolean, got: :ltr/},
+            {[layout: true], ~r/unknown keys \[:layout\]/},
+            {[x_density: 7], ~r/unknown keys \[:x_density\]/}
+          ] do
+        assert_raise ArgumentError, message, fn -> PdfExtractor.extract_words(@test_file_path, 0, opts) end
+      end
+    end
+  end
+
+  describe "layout options" do
+    @items_layout "      Trabalho                                     1          1 500,00 € 1 500,00 € \n      Mais trabalho                                1            25,59 €   25,59 €   "
+
+    defp items_text(opts) do
+      assert {:ok, %{0 => text}} = PdfExtractor.extract_text(@test_file_path, %{0 => {0, 215, 612, 255}}, opts)
+      text
+    end
+
+    test "the render directions set the order of the lines and characters of the text" do
+      assert items_text(line_dir_render: :btt) ==
+               "Mais trabalho 1 25,59 € 25,59 €\nTrabalho 1 1 500,00 € 1 500,00 €"
+
+      assert items_text(char_dir_render: :rtl) ==
+               "€ 00,005 1 € 00,005 1 1 ohlabarT\n€ 95,52 € 95,52 1 ohlabart siaM"
+
+      assert String.starts_with?(items_text(line_dir_render: :ltr, char_dir_render: :ttb), "TM\nra\nai")
+    end
+
+    test "the densities set how many points make a character and a line" do
+      assert items_text(layout: true) == String.duplicate(" ", 84) <> "\n" <> @items_layout
+
+      assert items_text(layout: true, x_density: 20) ==
+               String.duplicate(" ", 31) <>
+                 "\n  Trabalho         1  1 500,00 € 1 500,00 €\n  Mais trabalho    1   25,59 € 25,59 €"
+
+      assert length(String.split(items_text(layout: true, y_density: 4), "\n")) == 9
+      assert items_text(layout: true, x_density: 7.25, y_density: 13) == items_text(layout: true)
+    end
+
+    test "the shifts move the start of the text" do
+      assert items_text(layout: true, x_shift: 40) =~ "\n Trabalho  "
+      assert length(String.split(items_text(layout: true, y_shift: -26), "\n")) == 5
+      assert items_text(layout: true, x_shift: 0, y_shift: 0) == items_text(layout: true)
+    end
+
+    test "the layout sizes set the width and height of the text" do
+      assert [first, _, _] = String.split(items_text(layout: true, layout_width_chars: 40), "\n")
+      assert first == String.duplicate(" ", 40)
+
+      assert [first, _, _] = String.split(items_text(layout: true, layout_width: 100), "\n")
+      assert first == String.duplicate(" ", 14)
+
+      # pdfplumber adds blank lines up to the height, give or take one.
+      assert length(String.split(items_text(layout: true), "\n")) == 3
+      assert length(String.split(items_text(layout: true, layout_height_chars: 6), "\n")) == 5
+      assert length(String.split(items_text(layout: true, layout_height: 130), "\n")) == 9
+    end
+
+    test "the options change nothing without layout: true" do
+      plain = items_text([])
+
+      for opts <- [[x_density: 20], [y_density: 4], [x_shift: 40], [y_shift: -26], [layout_width_chars: 40]] do
+        assert items_text(opts) == plain
+      end
+    end
+
+    test "raises for a layout size given in both points and characters" do
+      assert_raise ArgumentError, ":layout_width and :layout_width_chars cannot be given together", fn ->
+        PdfExtractor.extract_text(@test_file_path, 0, layout_width: 100, layout_width_chars: 10)
+      end
+
+      assert_raise ArgumentError, ":layout_height and :layout_height_chars cannot be given together", fn ->
+        PdfExtractor.extract_text_lines(@test_file_path, 0, layout_height: 100, layout_height_chars: 10)
+      end
+    end
+
+    test "raises for invalid values" do
+      for {opts, message} <- [
+            {[x_density: 0], ~r/expected :x_density to be a positive number, got: 0/},
+            {[y_density: -13], ~r/expected :y_density to be a positive number/},
+            {[x_shift: "1"], ~r/expected :x_shift to be a number, got: "1"/},
+            {[y_shift: nil, y_shift: :up], ~r/duplicate keys \[:y_shift\]/},
+            {[layout_width: -1], ~r/expected :layout_width to be a number of zero or more/},
+            {[layout_height: "a"], ~r/expected :layout_height to be a number of zero or more/},
+            {[layout_width_chars: 1.5], ~r/expected :layout_width_chars to be an integer of zero or more/},
+            {[layout_height_chars: -1], ~r/expected :layout_height_chars to be an integer of zero or more/},
+            {[line_dir_render: :up], ~r/expected :line_dir_render to be one of/},
+            {[char_dir_render: "rtl"], ~r/expected :char_dir_render to be one of/}
+          ],
+          function <- [&PdfExtractor.extract_text/3, &PdfExtractor.extract_text_lines/3] do
+        assert_raise ArgumentError, message, fn -> function.(@test_file_path, 0, opts) end
+      end
+    end
+
+    test "search/4 takes the word and layout options" do
+      assert {:ok, %{0 => [match]}} =
+               PdfExtractor.search(@test_file_path, ~S"Subtotal:\s+1", 0, regex: true, layout: true)
+
+      assert match.text == "Subtotal:     1"
+
+      assert {:ok, %{0 => [%{text: "T r a b"}]}} = PdfExtractor.search(@test_file_path, "T r a b", 0, x_tolerance: 0)
+      assert PdfExtractor.search(@test_file_path, "T r a b", 0) == {:ok, %{0 => []}}
+
+      assert {:ok, %{0 => [_first, _second]}} =
+               PdfExtractor.search_from_binary(File.read!(@test_file_path), "500 , 00", %{0 => {0, 215, 612, 235}},
+                 split_at_punctuation: ","
+               )
+
+      assert_raise ArgumentError, ~r/expected :x_density to be a positive number/, fn ->
+        PdfExtractor.search(@test_file_path, "Total", 0, x_density: 0)
+      end
+    end
+
+    test "extract_text_lines/3 takes the word and layout options" do
+      assert {:ok, %{0 => [line]}} =
+               PdfExtractor.extract_text_lines(@test_file_path, %{0 => {0, 215, 612, 235}},
+                 keep_blank_chars: true,
+                 split_at_punctuation: ","
+               )
+
+      assert line.text == "Trabalho 1 1 500 , 00 € 1 500 , 00 €"
+
+      assert {:ok, %{0 => [wide]}} =
+               PdfExtractor.extract_text_lines_from_binary(File.read!(@test_file_path), %{0 => {0, 215, 612, 235}},
+                 layout: true,
+                 x_density: 20
+               )
+
+      assert wide.text == "Trabalho         1  1 500,00 € 1 500,00 €"
+    end
+
+    test "the binary version of extract_text takes the same options" do
+      content = File.read!(@test_file_path)
+      opts = [layout: true, x_density: 20, y_density: 4, char_dir_render: :rtl, split_at_punctuation: true]
+
+      assert {:ok, text} = PdfExtractor.extract_text_from_binary(content, 0, opts)
+      assert PdfExtractor.extract_text(@test_file_path, 0, opts) == {:ok, text}
     end
   end
 
@@ -1243,6 +1618,73 @@ defmodule PdfExtractorTest do
     test "raises when :cells is not a boolean" do
       assert_raise ArgumentError, ~r/expected :cells to be a boolean, got: 1/, fn ->
         PdfExtractor.extract_tables(@test_file_path, 0, cells: 1)
+      end
+    end
+
+    test "the text options change the text of the cells" do
+      lines = [
+        vertical_strategy: :explicit,
+        horizontal_strategy: :explicit,
+        explicit_vertical_lines: @column_lines,
+        explicit_horizontal_lines: @row_lines
+      ]
+
+      rows = fn opts ->
+        assert {:ok, %{0 => [table]}} = PdfExtractor.extract_tables(@test_file_path, 0, lines ++ opts)
+        table.rows
+      end
+
+      assert rows.([]) == @items_rows
+      assert Enum.at(rows.(text_split_at_punctuation: true), 1) == ["Trabalho", "1", "1 500 , 00 €", "1 500 , 00 €"]
+      assert Enum.at(rows.(text_split_at_punctuation: ","), 2) == ["Mais trabalho", "1", "25 , 59 €", "25 , 59 €"]
+      assert hd(rows.(text_x_tolerance_ratio: 0)) == ["I t e m", "Q u a n t i d a d e", "A v a l i a r", "Q u a n t i a"]
+      assert hd(rows.(text_char_dir_render: :rtl)) == ["metI", "edaditnauQ", "railavA", "aitnauQ"]
+      assert hd(rows.(text_line_dir_render: :btt)) == hd(@items_rows)
+
+      assert hd(rows.(text_layout: true)) ==
+               ["  Item" <> String.duplicate(" ", 39), "  Quantidade", "    Avaliar", "    Quantia"]
+
+      assert [_, "     Quantidade          " | _] = hd(rows.(text_layout: true, text_x_density: 3))
+      assert rows.(text_layout: true, text_y_density: 13, text_x_shift: 0, text_y_shift: 0) == rows.(text_layout: true)
+      assert rows.(text_layout: false) == @items_rows
+
+      for opts <- [
+            [text_keep_blank_chars: true],
+            [text_use_text_flow: false],
+            [text_expand_ligatures: false],
+            [text_line_dir: :ttb, text_char_dir: :ltr],
+            [text_line_dir_rotated: :ltr, text_char_dir_rotated: :ttb],
+            [text_y_tolerance_ratio: 0.3]
+          ] do
+        assert {opts, rows.(opts)} == {opts, @items_rows}
+      end
+    end
+
+    test "the layout of the text is for the cells, not for the words that the text strategy lines up" do
+      assert {:ok, %{0 => [table]}} =
+               PdfExtractor.extract_tables(@test_file_path, @items_area,
+                 vertical_strategy: :text,
+                 horizontal_strategy: :text,
+                 text_layout: true,
+                 text_keep_blank_chars: true
+               )
+
+      assert Enum.at(table.rows, 2) ==
+               ["Trabalho" <> String.duplicate(" ", 37), "1         ", "1 500,00 €", "1 500,00 €"]
+    end
+
+    test "raises for invalid text options" do
+      for {opts, message} <- [
+            {[text_layout: 1], ~r/expected :text_layout to be a boolean, got: 1/},
+            {[text_x_density: 0], ~r/expected :text_x_density to be a positive number/},
+            {[text_char_dir: :up], ~r/expected :text_char_dir to be one of \[:ttb, :btt, :ltr, :rtl\]/},
+            {[text_split_at_punctuation: 1], ~r/expected :text_split_at_punctuation to be a boolean or a string/},
+            {[text_layout_width: 10], ~r/unknown keys \[:text_layout_width\]/},
+            {[layout: true], ~r/unknown keys \[:layout\]/}
+          ] do
+        assert_raise ArgumentError, message, fn ->
+          PdfExtractor.extract_tables(@test_file_path, 0, opts)
+        end
       end
     end
 
@@ -2125,6 +2567,10 @@ defmodule PdfExtractorTest do
   defp build_pdf(content, opts) do
     media_box = Keyword.get(opts, :media_box, "0 0 612 792")
     annots = Keyword.get(opts, :annots, "")
+
+    resources =
+      if opts[:font], do: "<</Font <</F1 <</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>>>>>", else: "<<>>"
+
     filter = Keyword.get(opts, :filter, "")
     params = Keyword.get(opts, :params, "")
 
@@ -2132,7 +2578,7 @@ defmodule PdfExtractorTest do
     %PDF-1.7
     1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
     2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
-    3 0 obj <</Type /Page /Parent 2 0 R /MediaBox [#{media_box}] /Contents 4 0 R /Resources <<>> /Annots [#{annots}]>> endobj
+    3 0 obj <</Type /Page /Parent 2 0 R /MediaBox [#{media_box}] /Contents 4 0 R /Resources #{resources} /Annots [#{annots}]>> endobj
     4 0 obj <</Filter [#{filter}] /DecodeParms <<#{params}>> /Length #{byte_size(content)}>>
     stream
     """ <> content <> "endstream endobj\ntrailer <</Root 1 0 R>>\n%%EOF\n"

@@ -218,19 +218,50 @@ defmodule PdfExtractor.PdfPlumber do
   """
 
   @python_extract_code """
+  def keywords(settings):
+      # The strings of Elixir arrive as bytes.
+      return {
+          key: value.decode("utf-8") if isinstance(value, bytes) else value
+          for key, value in settings.items()
+      }
+
   def extract_text(page, options):
-      return page.extract_text(layout=options["layout"])
+      return page.extract_text(**keywords(options["text"]))
 
   def extract_words(page, options):
-      if options["font"]:
+      settings = keywords(options["words"])
+      font, color, direction = options["font"], options.get("color"), options.get("direction")
+      if color or direction:
+          attrs = ["fontname", "size"] * font + ["non_stroking_color", "stroking_color"] * bool(color)
+          return encode_term([
+              word_with(word, font, color, direction)
+              for word in page.extract_words(extra_attrs=attrs, **settings)
+          ])
+      if font:
           return encode_term([
               (word["text"], float(word["x0"]), float(word["x1"]), float(word["top"]), float(word["bottom"]), font_name(word["fontname"]), float(word["size"]))
-              for word in page.extract_words(extra_attrs=["fontname", "size"])
+              for word in page.extract_words(extra_attrs=["fontname", "size"], **settings)
           ])
       return encode_term([
           (word["text"], float(word["x0"]), float(word["x1"]), float(word["top"]), float(word["bottom"]))
-          for word in page.extract_words()
+          for word in page.extract_words(**settings)
       ])
+
+  def word_with(word, font, color, direction):
+      values = [word["text"], float(word["x0"]), float(word["x1"]), float(word["top"]), float(word["bottom"])]
+      if font:
+          values += [font_name(word["fontname"]), float(word["size"])]
+      if color:
+          values += [color_values(word["non_stroking_color"]), color_values(word["stroking_color"])]
+      if direction:
+          values += [bool(word["upright"]), word["direction"]]
+      return tuple(values)
+
+  def color_values(color):
+      # Gray, RGB or CMYK. A pattern, for one, has no list of numbers.
+      if isinstance(color, (tuple, list)) and color and all(type(part) in (int, float) for part in color):
+          return [float(part) for part in color]
+      return None
 
   def search(page, options):
       matches = page.search(
@@ -239,6 +270,7 @@ defmodule PdfExtractor.PdfPlumber do
           case=options["case_sensitive"],
           main_group=options["main_group"],
           return_chars=False,
+          **keywords(options["text"]),
       )
       return encode_term([
           (match["text"], *box((match["x0"], match["top"], match["x1"], match["bottom"])), list(match["groups"]))
@@ -246,7 +278,7 @@ defmodule PdfExtractor.PdfPlumber do
       ])
 
   def extract_text_lines(page, options):
-      lines = page.extract_text_lines(layout=options["layout"], strip=options["strip"], return_chars=False)
+      lines = page.extract_text_lines(strip=options["strip"], return_chars=False, **keywords(options["text"]))
       return encode_term([
           (line["text"], *box((line["x0"], line["top"], line["x1"], line["bottom"])))
           for line in lines
@@ -296,8 +328,10 @@ defmodule PdfExtractor.PdfPlumber do
       return tuple(float(edge) for edge in edges)
 
   def extract_tables(page, options):
-      settings = TableSettings.resolve(dict(options["settings"]))
-      text = settings.text_settings
+      settings = TableSettings.resolve(keywords(options["settings"]))
+      # The layout of the text is only for the cells: the words that the "text"
+      # strategy lines up do not take it.
+      text = {**settings.text_settings, **keywords(options["cell_text"])}
       tables = page.find_tables(settings)
       if options["cells"]:
           return encode_term([
@@ -401,7 +435,14 @@ defmodule PdfExtractor.PdfPlumber do
     )
   end
 
-  @type word_options :: %{font: boolean(), password: String.t() | nil}
+  @type settings :: %{optional(atom()) => atom() | number() | boolean() | String.t() | [number()]}
+  @type word_options :: %{
+          words: settings(),
+          font: boolean(),
+          color: boolean(),
+          direction: boolean(),
+          password: String.t() | nil
+        }
   @type options :: %{password: String.t() | nil}
   @type render_options :: %{
           width: pos_integer() | nil,
@@ -409,17 +450,19 @@ defmodule PdfExtractor.PdfPlumber do
           antialias: boolean(),
           password: String.t() | nil
         }
-  @type text_options :: %{layout: boolean(), password: String.t() | nil}
+  @type text_options :: %{text: settings(), password: String.t() | nil}
   @type search_options :: %{
           pattern: String.t(),
           regex: boolean(),
           case_sensitive: boolean(),
           main_group: non_neg_integer(),
+          text: settings(),
           password: String.t() | nil
         }
-  @type text_line_options :: %{layout: boolean(), strip: boolean(), password: String.t() | nil}
+  @type text_line_options :: %{text: settings(), strip: boolean(), password: String.t() | nil}
   @type table_options :: %{
-          settings: %{optional(atom()) => atom() | number() | [number()]},
+          settings: settings(),
+          cell_text: settings(),
           cells: boolean(),
           password: String.t() | nil
         }
@@ -445,13 +488,17 @@ defmodule PdfExtractor.PdfPlumber do
   @spec extract_words(file_path :: String.t(), PdfExtractor.pages(), word_options()) ::
           %{PdfExtractor.page() => list(PdfExtractor.word()) | list(list(PdfExtractor.word()))}
   def extract_words(file_path, pages, options) do
-    file_path |> from_file(pages, "extract_words", options) |> decode_pages(&decode_word/1)
+    file_path
+    |> from_file(pages, "extract_words", options)
+    |> decode_pages(word_decoder(options))
   end
 
   @spec extract_words_from_binary(binary(), PdfExtractor.pages(), word_options()) ::
           %{PdfExtractor.page() => list(PdfExtractor.word()) | list(list(PdfExtractor.word()))}
   def extract_words_from_binary(binary, pages, options) do
-    binary |> from_binary(pages, "extract_words", options) |> decode_pages(&decode_word/1)
+    binary
+    |> from_binary(pages, "extract_words", options)
+    |> decode_pages(word_decoder(options))
   end
 
   @spec search(file_path :: String.t(), PdfExtractor.pages(), search_options()) ::
@@ -630,6 +677,30 @@ defmodule PdfExtractor.PdfPlumber do
   end
 
   defp decode_value(value, decode_one), do: decode_one.(value)
+
+  # The values of a word come in this order, with the ones that were asked for.
+  defp word_decoder(%{color: false, direction: false}), do: &decode_word/1
+
+  defp word_decoder(options) do
+    keys =
+      [:text, :left, :right, :top, :bottom] ++
+        if(options.font, do: [:font_name, :font_size], else: []) ++
+        if(options.color, do: [:fill_color, :stroke_color], else: []) ++
+        if(options.direction, do: [:upright, :direction], else: [])
+
+    fn word ->
+      keys
+      |> Enum.zip(Tuple.to_list(word))
+      |> Map.new()
+      |> update_direction()
+    end
+  end
+
+  defp update_direction(%{direction: direction} = word) do
+    %{word | direction: String.to_existing_atom(direction)}
+  end
+
+  defp update_direction(word), do: word
 
   defp decode_word({text, left, right, top, bottom}) do
     %{text: text, left: left, right: right, top: top, bottom: bottom}

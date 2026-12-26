@@ -10,7 +10,51 @@ defmodule PdfExtractor do
   @external_resource "README.md"
 
   @default_timeout 5_000
+  @directions [:ttb, :btt, :ltr, :rtl]
+  # How pdfplumber groups characters into words, and the type of each setting. `nil` leaves the
+  # default of pdfplumber in place.
+  @word_settings [
+    x_tolerance: :distance,
+    y_tolerance: :distance,
+    x_tolerance_ratio: :distance,
+    y_tolerance_ratio: :distance,
+    keep_blank_chars: :boolean,
+    use_text_flow: :boolean,
+    line_dir: {:one_of, @directions},
+    char_dir: {:one_of, @directions},
+    line_dir_rotated: {:one_of, @directions},
+    char_dir_rotated: {:one_of, @directions},
+    split_at_punctuation: :punctuation,
+    expand_ligatures: :boolean
+  ]
+  # How pdfplumber lays words out as text.
+  @layout_settings [
+    x_density: :positive_number,
+    y_density: :positive_number,
+    x_shift: :number,
+    y_shift: :number,
+    line_dir_render: {:one_of, @directions},
+    char_dir_render: {:one_of, @directions}
+  ]
+  # The size of the laid out text. A table sets it from each cell.
+  @layout_sizes [
+    layout_width: :distance,
+    layout_height: :distance,
+    layout_width_chars: :count,
+    layout_height_chars: :count
+  ]
+  @word_keys Keyword.keys(@word_settings)
+  @text_keys [:layout] ++ Keyword.keys(@word_settings ++ @layout_settings ++ @layout_sizes)
+  @word_defaults Enum.map(@word_keys, &{&1, nil})
+  @text_defaults [layout: false] ++ Enum.map(@text_keys -- [:layout], &{&1, nil})
+
   @table_strategies [:lines, :lines_strict, :text, :explicit]
+  # The same settings for the text of tables, under a `text_` prefix. The first group also finds
+  # the words of the `:text` strategy.
+  @table_word_settings Enum.map(@word_settings, fn {key, type} -> {:"text_#{key}", type} end)
+  @table_cell_settings Enum.map([layout: :boolean] ++ @layout_settings, fn {key, type} ->
+                         {:"text_#{key}", type}
+                       end)
   @table_lines [:explicit_vertical_lines, :explicit_horizontal_lines]
   @table_word_counts [:min_words_vertical, :min_words_horizontal]
   @table_tolerances [
@@ -24,15 +68,18 @@ defmodule PdfExtractor do
     :edge_min_length_prefilter,
     :intersection_tolerance,
     :intersection_x_tolerance,
-    :intersection_y_tolerance,
-    :text_x_tolerance,
-    :text_y_tolerance
+    :intersection_y_tolerance
   ]
   # The settings of pdfplumber's table finder. `nil` leaves its default in place.
   @table_settings [:vertical_strategy, :horizontal_strategy] ++
-                    @table_lines ++ @table_word_counts ++ @table_tolerances
+                    @table_lines ++
+                    @table_word_counts ++ @table_tolerances ++ Keyword.keys(@table_word_settings)
   @table_defaults [vertical_strategy: :lines, horizontal_strategy: :lines, cells: false] ++
-                    Enum.map(@table_lines ++ @table_word_counts ++ @table_tolerances, &{&1, nil})
+                    Enum.map(
+                      (@table_settings -- [:vertical_strategy, :horizontal_strategy]) ++
+                        Keyword.keys(@table_cell_settings),
+                      &{&1, nil}
+                    )
   @render_defaults [width: nil, resolution: nil, antialias: false]
 
   # What each option accepts. The server checks `:name` and `:timeout`.
@@ -44,6 +91,8 @@ defmodule PdfExtractor do
                     case_sensitive: :boolean,
                     main_group: :count,
                     font: :boolean,
+                    color: :boolean,
+                    direction: :boolean,
                     cells: :boolean,
                     antialias: :boolean,
                     width: :positive_integer,
@@ -51,6 +100,11 @@ defmodule PdfExtractor do
                     vertical_strategy: {:one_of, @table_strategies},
                     horizontal_strategy: {:one_of, @table_strategies}
                   ] ++
+                    @word_settings ++
+                    @layout_settings ++
+                    @layout_sizes ++
+                    @table_word_settings ++
+                    @table_cell_settings ++
                     Enum.map(@table_lines, &{&1, :numbers}) ++
                     Enum.map(@table_word_counts, &{&1, :count}) ++
                     Enum.map(@table_tolerances, &{&1, :distance})
@@ -72,8 +126,22 @@ defmodule PdfExtractor do
   @type pages :: page() | [page()] | %{optional(page()) => area() | [area()] | nil}
 
   @typedoc """
+  A color as the numbers the PDF gives, each from `0.0` to `1.0`: one for gray, three for red, green
+  and blue, or four for cyan, magenta, yellow and black. `nil` when the color is not a list of
+  numbers, such as a pattern.
+  """
+  @type color :: [float()] | nil
+
+  @typedoc """
+  The direction that lines follow each other, or that characters follow each other in a line: top to
+  bottom, bottom to top, left to right, or right to left.
+  """
+  @type direction :: :ttb | :btt | :ltr | :rtl
+
+  @typedoc """
   A word and the edges of its bounding box in PDF points. The font keys are there only with
-  `font: true`.
+  `font: true`, the color keys only with `color: true`, and `:upright` and `:direction` only with
+  `direction: true`.
   """
   @type word :: %{
           required(:text) => String.t(),
@@ -82,7 +150,11 @@ defmodule PdfExtractor do
           required(:top) => float(),
           required(:bottom) => float(),
           optional(:font_name) => String.t(),
-          optional(:font_size) => float()
+          optional(:font_size) => float(),
+          optional(:fill_color) => color(),
+          optional(:stroke_color) => color(),
+          optional(:upright) => boolean(),
+          optional(:direction) => direction()
         }
 
   @typedoc """
@@ -174,8 +246,6 @@ defmodule PdfExtractor do
           | :intersection_tolerance
           | :intersection_x_tolerance
           | :intersection_y_tolerance
-          | :text_x_tolerance
-          | :text_y_tolerance
 
   @typedoc "An option of `start_link/1`."
   @type start_option :: {:name, GenServer.name()}
@@ -184,8 +254,43 @@ defmodule PdfExtractor do
   @type option ::
           {:timeout, timeout()} | {:name, GenServer.server()} | {:password, String.t() | nil}
 
+  @typedoc """
+  An option that changes how characters are grouped into words. `nil` keeps the default. See the
+  word options of `extract_text/3`.
+  """
+  @type word_grouping_option ::
+          {:x_tolerance, number() | nil}
+          | {:y_tolerance, number() | nil}
+          | {:x_tolerance_ratio, number() | nil}
+          | {:y_tolerance_ratio, number() | nil}
+          | {:keep_blank_chars, boolean() | nil}
+          | {:use_text_flow, boolean() | nil}
+          | {:line_dir, direction() | nil}
+          | {:char_dir, direction() | nil}
+          | {:line_dir_rotated, direction() | nil}
+          | {:char_dir_rotated, direction() | nil}
+          | {:split_at_punctuation, boolean() | String.t() | nil}
+          | {:expand_ligatures, boolean() | nil}
+
+  @typedoc """
+  An option that changes how words are laid out as text. `nil` keeps the default. See the layout
+  options of `extract_text/3`.
+  """
+  @type text_layout_option ::
+          {:layout, boolean()}
+          | {:x_density, number() | nil}
+          | {:y_density, number() | nil}
+          | {:x_shift, number() | nil}
+          | {:y_shift, number() | nil}
+          | {:layout_width, number() | nil}
+          | {:layout_height, number() | nil}
+          | {:layout_width_chars, non_neg_integer() | nil}
+          | {:layout_height_chars, non_neg_integer() | nil}
+          | {:line_dir_render, direction() | nil}
+          | {:char_dir_render, direction() | nil}
+
   @typedoc "An option of `extract_text/3` and `extract_text_from_binary/3`."
-  @type text_option :: option() | {:layout, boolean()}
+  @type text_option :: option() | word_grouping_option() | text_layout_option()
 
   @typedoc "An option of `search/4` and `search_from_binary/4`."
   @type search_option ::
@@ -193,12 +298,45 @@ defmodule PdfExtractor do
           | {:regex, boolean()}
           | {:case_sensitive, boolean()}
           | {:main_group, non_neg_integer()}
+          | word_grouping_option()
+          | text_layout_option()
 
   @typedoc "An option of `extract_text_lines/3` and `extract_text_lines_from_binary/3`."
-  @type text_line_option :: option() | {:layout, boolean()} | {:strip, boolean()}
+  @type text_line_option ::
+          option() | {:strip, boolean()} | word_grouping_option() | text_layout_option()
 
   @typedoc "An option of `extract_words/3` and `extract_words_from_binary/3`."
-  @type word_option :: option() | {:font, boolean()}
+  @type word_option ::
+          option()
+          | {:font, boolean()}
+          | {:color, boolean()}
+          | {:direction, boolean()}
+          | word_grouping_option()
+
+  @typedoc """
+  An option for the text of tables: a word or layout option of `extract_text/3` under a `text_`
+  prefix. `nil` keeps the default.
+  """
+  @type table_text_option ::
+          {:text_x_tolerance, number() | nil}
+          | {:text_y_tolerance, number() | nil}
+          | {:text_x_tolerance_ratio, number() | nil}
+          | {:text_y_tolerance_ratio, number() | nil}
+          | {:text_keep_blank_chars, boolean() | nil}
+          | {:text_use_text_flow, boolean() | nil}
+          | {:text_line_dir, direction() | nil}
+          | {:text_char_dir, direction() | nil}
+          | {:text_line_dir_rotated, direction() | nil}
+          | {:text_char_dir_rotated, direction() | nil}
+          | {:text_split_at_punctuation, boolean() | String.t() | nil}
+          | {:text_expand_ligatures, boolean() | nil}
+          | {:text_layout, boolean() | nil}
+          | {:text_x_density, number() | nil}
+          | {:text_y_density, number() | nil}
+          | {:text_x_shift, number() | nil}
+          | {:text_y_shift, number() | nil}
+          | {:text_line_dir_render, direction() | nil}
+          | {:text_char_dir_render, direction() | nil}
 
   @typedoc "An option of `extract_tables/3` and `extract_tables_from_binary/3`."
   @type table_option ::
@@ -210,6 +348,7 @@ defmodule PdfExtractor do
           | {:min_words_vertical, non_neg_integer() | nil}
           | {:min_words_horizontal, non_neg_integer() | nil}
           | {table_tolerance(), number() | nil}
+          | table_text_option()
           | {:cells, boolean()}
 
   @typedoc "An option of `render_pages/3` and `render_pages_from_binary/3`."
@@ -320,8 +459,64 @@ defmodule PdfExtractor do
     another node. It finishes a request that has already started.
   - `:password` takes the password as a string. It defaults to `nil`.
 
-  Both text functions also accept `:layout`. Set it to `true` to add spaces
-  and blank lines that help keep columns aligned. It defaults to `false`.
+  ## Word options
+
+  `extract_text/3`, `extract_words/3`, `search/4` and `extract_text_lines/3`
+  group characters into words in the same way. These options change how.
+  Leave an option out or pass `nil` to keep its default.
+
+  - `:x_tolerance` is the widest gap between two characters of one word,
+    in PDF points. It defaults to `3`.
+  - `:y_tolerance` is how far apart the tops of two characters of one
+    line can be, in PDF points. It defaults to `3`.
+  - `:x_tolerance_ratio` and `:y_tolerance_ratio` set the same limits as
+    a share of the font size, such as `0.15`, so that they follow the
+    size of the text. Each one replaces its tolerance in points.
+  - `:keep_blank_chars` keeps the spaces that the PDF draws inside the
+    words around them when `true`. It defaults to `false`: a space ends
+    a word.
+  - `:split_at_punctuation` makes a word of each punctuation mark. Pass
+    `true` for the marks of ASCII, or a string with the marks to split
+    at. It defaults to `false`.
+  - `:expand_ligatures` turns a ligature such as `ﬁ` into its letters
+    when `true`, the default.
+  - `:use_text_flow` reads the characters in the order the PDF draws
+    them when `true`, and does not sort them by position. It defaults to
+    `false`.
+  - `:line_dir` is the direction in which lines follow each other, and
+    `:char_dir` the direction of the characters in a line. Each takes
+    `:ttb` (top to bottom), `:btt`, `:ltr` (left to right) or `:rtl`.
+    They default to `:ttb` and `:ltr`.
+  - `:line_dir_rotated` and `:char_dir_rotated` do the same for text
+    that is not upright, such as a label that runs up the side of a
+    page. They default to the other two swapped: lines from left to
+    right, characters from top to bottom.
+
+  One direction of each pair must be vertical and the other horizontal.
+  If not, the call returns `{:error, %Pythonx.Error{}}`.
+
+  ## Layout options
+
+  `extract_text/3`, `search/4` and `extract_text_lines/3` take these
+  options. Leave an option out or pass `nil` to keep its default.
+
+  - `:layout` adds spaces and blank lines that help keep columns aligned
+    when `true`. It defaults to `false`.
+  - `:x_density` is the number of PDF points that make one character,
+    and `:y_density` the number that make one line. They default to
+    `7.25` and `13`. A smaller number spreads the text out more.
+  - `:x_shift` and `:y_shift` move the corner that the layout measures
+    from, in PDF points. They default to `0`.
+  - `:layout_width` and `:layout_height` set the size that the text
+    fills with spaces and blank lines, in PDF points. They default to
+    the size of the page or area. `:layout_width_chars` and
+    `:layout_height_chars` set the same in characters and lines. Passing
+    both forms for one side raises `ArgumentError`.
+  - `:line_dir_render` and `:char_dir_render` set the order in which
+    lines and characters are written to the string. They default to
+    `:line_dir` and `:char_dir`.
+
+  All but the last two only apply with `layout: true`.
 
   ## Shared errors
 
@@ -331,10 +526,10 @@ defmodule PdfExtractor do
   limit gives `{:error, %Pythonx.Error{}}`.
   An argument such as `"0"` for `pages` gives `{:error, %FunctionClauseError{}}`.
 
-  Unknown or duplicate option keys and invalid password types raise
-  `ArgumentError` before the call. The text functions also raise
-  `ArgumentError` if `:layout` is not a boolean. If the server is down
-  or the call times out, the caller exits.
+  Unknown or duplicate option keys, invalid password types and options
+  with a value of the wrong type or out of range raise `ArgumentError`
+  before the call. If the server is down or the call times out, the
+  caller exits.
 
   ## Examples
 
@@ -421,13 +616,18 @@ defmodule PdfExtractor do
            "      Trabalho                                     1          1 500,00 € 1 500,00 €\n      Mais trabalho                                1            25,59 €   25,59 € "
        }}
 
+    Split words at punctuation marks.
+
+      iex> PdfExtractor.extract_text("priv/fixtures/fatura.pdf", %{0 => {0, 220, 595, 235}},
+      ...>   split_at_punctuation: true
+      ...> )
+      {:ok, %{0 => "Trabalho 1 1 500 , 00 € 1 500 , 00 €"}}
+
   """
   @spec extract_text(file_path :: String.t(), pages(), [text_option()]) :: result(String.t())
   def extract_text(file_path, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, layout: layout, password: password} =
-      validate_opts!(opts, layout: false)
-
-    call(name, :extract_text, [file_path, pages, %{layout: layout, password: password}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_text_opts!(opts)
+    call(name, :extract_text, [file_path, pages, text_options(opts)], timeout)
   end
 
   @doc ~S"""
@@ -437,7 +637,8 @@ defmodule PdfExtractor do
   strings. Returns `{:error, exception}` if the server cannot read the
   binary or process the selection.
 
-  See `extract_text/3` for pages, areas, `:layout`, shared options and errors.
+  See `extract_text/3` for pages, areas, word and layout options, shared
+  options and errors.
 
   ## Examples
 
@@ -501,15 +702,8 @@ defmodule PdfExtractor do
   """
   @spec extract_text_from_binary(binary(), pages(), [text_option()]) :: result(String.t())
   def extract_text_from_binary(binary, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, layout: layout, password: password} =
-      validate_opts!(opts, layout: false)
-
-    call(
-      name,
-      :extract_text_from_binary,
-      [binary, pages, %{layout: layout, password: password}],
-      timeout
-    )
+    %{timeout: timeout, name: name} = opts = validate_text_opts!(opts)
+    call(name, :extract_text_from_binary, [binary, pages, text_options(opts)], timeout)
   end
 
   @doc ~S"""
@@ -553,6 +747,10 @@ defmodule PdfExtractor do
   `:main_group` the pattern does not have, gives
   `{:error, %Pythonx.Error{}}`. A slow regular expression keeps the server
   busy until it ends, even after the call times out.
+
+  The word and layout options of `extract_text/3` change the text that the
+  search runs on. With `layout: true`, for example, a match can have many
+  spaces between words.
 
   See `extract_text/3` for pages, areas, shared options and errors.
 
@@ -644,6 +842,8 @@ defmodule PdfExtractor do
   - `:strip` removes the spaces at the start and end of each line when
     `true`. It defaults to `true` and only matters with `layout: true`.
 
+  The other word and layout options of `extract_text/3` work here too.
+
   Returns `{:error, exception}` if the server cannot read the file or
   process the selection. A non-boolean `:layout` or `:strip` raises
   `ArgumentError`. See `extract_text/3` for pages, areas, shared options
@@ -677,8 +877,8 @@ defmodule PdfExtractor do
   @spec extract_text_lines(file_path :: String.t(), pages(), [text_line_option()]) ::
           result([text_line()])
   def extract_text_lines(file_path, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name} = opts = validate_opts!(opts, layout: false, strip: true)
-    options = Map.take(opts, [:layout, :strip, :password])
+    %{timeout: timeout, name: name} = opts = validate_text_opts!(opts, strip: true)
+    options = Map.put(text_options(opts), :strip, opts.strip)
     call(name, :extract_text_lines, [file_path, pages, options], timeout)
   end
 
@@ -703,8 +903,8 @@ defmodule PdfExtractor do
   @spec extract_text_lines_from_binary(binary(), pages(), [text_line_option()]) ::
           result([text_line()])
   def extract_text_lines_from_binary(binary, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name} = opts = validate_opts!(opts, layout: false, strip: true)
-    options = Map.take(opts, [:layout, :strip, :password])
+    %{timeout: timeout, name: name} = opts = validate_text_opts!(opts, strip: true)
+    options = Map.put(text_options(opts), :strip, opts.strip)
     call(name, :extract_text_lines_from_binary, [binary, pages, options], timeout)
   end
 
@@ -719,13 +919,29 @@ defmodule PdfExtractor do
   (`:left`, `:top`, `:right` and `:bottom`). Positions stay relative to the
   page even when you select an area.
 
-  Set `:font` to `true` to include `:font_name` and `:font_size` (in points).
-  This splits words where the font name or size changes and strips tags
-  such as `ABCDEF+` from font names. The default is `false`.
+  ## More about each word
+
+  Each of these options adds keys to the words when `true`. They default
+  to `false`, and any other value raises `ArgumentError`.
+
+  - `:font` adds `:font_name` and `:font_size` (in points). It splits
+    words where the font name or size changes and strips tags such as
+    `ABCDEF+` from font names.
+  - `:color` adds `:fill_color` and `:stroke_color`, and splits words
+    where either changes. A color is a list of numbers from `0.0` to
+    `1.0`: one for gray, three for red, green and blue, or four for cyan,
+    magenta, yellow and black. A color that is not a list of numbers,
+    such as a pattern, gives `nil`.
+  - `:direction` adds `:upright`, which is `false` for a word that is
+    rotated, and `:direction`, the way its characters follow each other:
+    `:ltr`, `:rtl`, `:ttb` or `:btt`.
+
+  The word options of `extract_text/3`, such as `:x_tolerance` and
+  `:keep_blank_chars`, change how characters are grouped into words.
 
   Returns `{:error, exception}` if the server cannot read the file or
-  process the selection. A non-boolean `:font` raises `ArgumentError`.
-  See `extract_text/3` for pages, areas, shared options and errors.
+  process the selection. See `extract_text/3` for pages, areas, word
+  options, shared options and errors.
 
   ## Examples
 
@@ -799,13 +1015,29 @@ defmodule PdfExtractor do
          ]
        }}
 
+    Keep an amount with spaces in it as one word.
+
+      iex> {:ok, %{0 => words}} =
+      ...>   PdfExtractor.extract_words("priv/fixtures/fatura.pdf", %{0 => {0, 220, 595, 235}},
+      ...>     keep_blank_chars: true
+      ...>   )
+      ...>
+      ...> Enum.map(words, & &1.text)
+      ["Trabalho", "1", "1 500,00 €", "1 500,00 €"]
+
+    Find the words printed in white.
+
+      iex> {:ok, %{0 => words}} =
+      ...>   PdfExtractor.extract_words("priv/fixtures/fatura.pdf", 0, color: true)
+      ...>
+      ...> for %{fill_color: [1.0, 1.0, 1.0]} = word <- words, do: word.text
+      ["Item", "Quantidade", "Avaliar", "Quantia"]
+
   """
   @spec extract_words(file_path :: String.t(), pages(), [word_option()]) :: result([word()])
   def extract_words(file_path, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password, font: font} =
-      validate_opts!(opts, font: false)
-
-    call(name, :extract_words, [file_path, pages, %{password: password, font: font}], timeout)
+    %{timeout: timeout, name: name} = opts = validate_word_opts!(opts)
+    call(name, :extract_words, [file_path, pages, word_options(opts)], timeout)
   end
 
   @doc """
@@ -815,8 +1047,9 @@ defmodule PdfExtractor do
   per area. Returns `{:error, exception}` if the server cannot read the
   binary or process the selection.
 
-  See `extract_words/3` for the word fields and the `:font` option, and
-  `extract_text/3` for pages, areas, shared options and errors.
+  See `extract_words/3` for the word fields and options, and
+  `extract_text/3` for pages, areas, word options, shared options and
+  errors.
 
   ## Examples
 
@@ -840,15 +1073,8 @@ defmodule PdfExtractor do
   """
   @spec extract_words_from_binary(binary(), pages(), [word_option()]) :: result([word()])
   def extract_words_from_binary(binary, pages \\ [], opts \\ []) do
-    %{timeout: timeout, name: name, password: password, font: font} =
-      validate_opts!(opts, font: false)
-
-    call(
-      name,
-      :extract_words_from_binary,
-      [binary, pages, %{password: password, font: font}],
-      timeout
-    )
+    %{timeout: timeout, name: name} = opts = validate_word_opts!(opts)
+    call(name, :extract_words_from_binary, [binary, pages, word_options(opts)], timeout)
   end
 
   @doc """
@@ -1054,9 +1280,6 @@ defmodule PdfExtractor do
   - `:intersection_tolerance` counts two lines as crossing when they
     come this close. It defaults to `3`. `:intersection_x_tolerance` and
     `:intersection_y_tolerance` set it for one direction only.
-  - `:text_x_tolerance` and `:text_y_tolerance` set how far apart two
-    characters can be and still form one word. Both default to `3`. They
-    apply to the `:text` strategy and to the text of each cell.
 
   Two more options apply to the `:text` strategy. Each takes an integer
   of zero or more.
@@ -1065,6 +1288,19 @@ defmodule PdfExtractor do
     vertical line. It defaults to `3`.
   - `:min_words_horizontal` sets how many words must line up to make a
     horizontal line. It defaults to `1`.
+
+  ## Text options
+
+  The word options of `extract_text/3` work for tables under a `text_`
+  prefix, such as `:text_x_tolerance`, `:text_keep_blank_chars` and
+  `:text_split_at_punctuation`. They apply to the words that the `:text`
+  strategy lines up and to the text of each cell.
+
+  These layout options apply to the text of each cell: `:text_layout`,
+  `:text_x_density`, `:text_y_density`, `:text_x_shift`, `:text_y_shift`,
+  `:text_line_dir_render` and `:text_char_dir_render`. With
+  `text_layout: true`, each cell keeps the spaces and line breaks that
+  show where its text sits.
 
   ## Cell boxes
 
@@ -1501,7 +1737,13 @@ defmodule PdfExtractor do
   defp valid_opt?(:positive_number, value), do: is_number(value) and value > 0
   defp valid_opt?(:count, value), do: is_integer(value) and value >= 0
   defp valid_opt?(:distance, value), do: is_number(value) and value >= 0
+  defp valid_opt?(:number, value), do: is_number(value)
   defp valid_opt?(:numbers, value), do: is_list(value) and Enum.all?(value, &is_number/1)
+
+  defp valid_opt?(:punctuation, value) do
+    is_boolean(value) or (is_binary(value) and String.valid?(value))
+  end
+
   defp valid_opt?({:one_of, values}, value), do: value in values
 
   defp describe_type(:boolean), do: "a boolean"
@@ -1509,7 +1751,9 @@ defmodule PdfExtractor do
   defp describe_type(:positive_number), do: "a positive number"
   defp describe_type(:count), do: "an integer of zero or more"
   defp describe_type(:distance), do: "a number of zero or more"
+  defp describe_type(:number), do: "a number"
   defp describe_type(:numbers), do: "a list of numbers"
+  defp describe_type(:punctuation), do: "a boolean or a string"
   defp describe_type({:one_of, values}), do: "one of #{inspect(values)}"
 
   defp validate_search_opts!(pattern, opts) do
@@ -1517,13 +1761,45 @@ defmodule PdfExtractor do
       raise ArgumentError, "expected the pattern to be a string"
     end
 
-    validate_opts!(opts, regex: false, case_sensitive: true, main_group: 0)
+    validate_text_opts!(opts, regex: false, case_sensitive: true, main_group: 0)
   end
 
   defp search_options(pattern, opts) do
     opts
-    |> Map.take([:regex, :case_sensitive, :main_group, :password])
+    |> Map.take([:regex, :case_sensitive, :main_group])
+    |> Map.merge(text_options(opts))
     |> Map.put(:pattern, pattern)
+  end
+
+  defp validate_text_opts!(opts, extra_defaults \\ []) do
+    opts = validate_opts!(opts, @text_defaults ++ extra_defaults)
+
+    for {points, chars} <- [
+          layout_width: :layout_width_chars,
+          layout_height: :layout_height_chars
+        ],
+        opts[points] && opts[chars] do
+      raise ArgumentError, "#{inspect(points)} and #{inspect(chars)} cannot be given together"
+    end
+
+    opts
+  end
+
+  defp text_options(opts), do: %{text: given(opts, @text_keys), password: opts.password}
+
+  defp validate_word_opts!(opts) do
+    validate_opts!(opts, [font: false, color: false, direction: false] ++ @word_defaults)
+  end
+
+  defp word_options(opts) do
+    opts
+    |> Map.take([:font, :color, :direction, :password])
+    |> Map.put(:words, given(opts, @word_keys))
+  end
+
+  # The options that were set, to pass to pdfplumber. It fills in the rest.
+  defp given(opts, keys) do
+    for key <- keys, not is_nil(opts[key]), into: %{}, do: {key, opts[key]}
   end
 
   defp validate_table_opts!(opts) do
@@ -1542,8 +1818,18 @@ defmodule PdfExtractor do
   end
 
   defp table_options(opts) do
-    settings = for key <- @table_settings, not is_nil(opts[key]), into: %{}, do: {key, opts[key]}
-    %{settings: settings, cells: opts.cells, password: opts.password}
+    cell_text =
+      for {key, _type} <- @table_cell_settings, not is_nil(opts[key]), into: %{} do
+        "text_" <> name = Atom.to_string(key)
+        {String.to_existing_atom(name), opts[key]}
+      end
+
+    %{
+      settings: given(opts, @table_settings),
+      cell_text: cell_text,
+      cells: opts.cells,
+      password: opts.password
+    }
   end
 
   defp validate_render_opts!(opts) do

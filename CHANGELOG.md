@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add `extract_text_lines/3` and `extract_text_lines_from_binary/3` to get every line of text with its box.
 - Add `extract_hyperlinks/3` and `extract_hyperlinks_from_binary/3` to get the links of a page with their addresses and boxes.
 - Add `extract_annotations/3` and `extract_annotations_from_binary/3` to get every annotation of a page, such as notes and highlights, with its kind, title, contents and box.
+- Add the options that set how characters become words to `extract_text/3`, `extract_words/3`, `search/4`, `extract_text_lines/3` and their `_from_binary` versions: `:x_tolerance`, `:y_tolerance`, `:x_tolerance_ratio`, `:y_tolerance_ratio`, `:keep_blank_chars`, `:split_at_punctuation`, `:expand_ligatures`, `:use_text_flow`, `:line_dir`, `:char_dir`, `:line_dir_rotated` and `:char_dir_rotated`.
+- Add the options that set how text is laid out to `extract_text/3`, `search/4` and `extract_text_lines/3`: `:x_density`, `:y_density`, `:x_shift`, `:y_shift`, `:layout_width`, `:layout_height`, `:layout_width_chars`, `:layout_height_chars`, `:line_dir_render` and `:char_dir_render`. `search/4` now takes `:layout` too.
+- Add the same options to `extract_tables/3` under a `text_` prefix, such as `:text_keep_blank_chars` and `:text_layout`.
+- Add `color: true` option to `extract_words/3` and `extract_words_from_binary/3` to get the fill and stroke color of each word, and `direction: true` to get whether it is upright and the way it reads.
 
 ## [0.11.0] - 2026-10-18
 
