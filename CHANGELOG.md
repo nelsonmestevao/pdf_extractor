@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add the options that set how text is laid out to `extract_text/3`, `search/4` and `extract_text_lines/3`: `:x_density`, `:y_density`, `:x_shift`, `:y_shift`, `:layout_width`, `:layout_height`, `:layout_width_chars`, `:layout_height_chars`, `:line_dir_render` and `:char_dir_render`. `search/4` now takes `:layout` too.
 - Add the same options to `extract_tables/3` under a `text_` prefix, such as `:text_keep_blank_chars` and `:text_layout`.
 - Add `color: true` option to `extract_words/3` and `extract_words_from_binary/3` to get the fill and stroke color of each word, and `direction: true` to get whether it is upright and the way it reads.
+- Add `extract_chars/3` and `extract_chars_from_binary/3` to get every character of a page with its box, font, colors and marked content tag.
+- Add `extract_images/3` and `extract_images_from_binary/3` to list the images of a page with their boxes, pixel sizes and color spaces.
+- Add `extract_shapes/3` and `extract_shapes_from_binary/3` to get the lines, rectangles and curves drawn on a page.
 
 ## [0.11.0] - 2026-10-18
 

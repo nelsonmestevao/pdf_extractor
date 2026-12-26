@@ -845,7 +845,7 @@ defmodule PdfExtractorTest do
 
   describe "word options" do
     @item_area %{0 => {0, 215, 612, 235}}
-    @items_area %{0 => {0, 215, 612, 255}}
+    @two_items_area %{0 => {0, 215, 612, 255}}
     @item_words ["Trabalho", "1", "1", "500,00", "€", "1", "500,00", "€"]
     @letters ["T", "r", "a", "b", "a", "l", "h", "o", "1", "1", "5", "0", "0", ",", "0", "0", "€"]
 
@@ -890,11 +890,13 @@ defmodule PdfExtractorTest do
     test "the y tolerances set how close the lines of text are" do
       two_lines = "Trabalho 1 1 500,00 € 1 500,00 €\nMais trabalho 1 25,59 € 25,59 €"
 
-      assert PdfExtractor.extract_text(@test_file_path, @items_area) == {:ok, %{0 => two_lines}}
-      assert PdfExtractor.extract_text(@test_file_path, @items_area, y_tolerance_ratio: 0.1) == {:ok, %{0 => two_lines}}
+      assert PdfExtractor.extract_text(@test_file_path, @two_items_area) == {:ok, %{0 => two_lines}}
+
+      assert PdfExtractor.extract_text(@test_file_path, @two_items_area, y_tolerance_ratio: 0.1) ==
+               {:ok, %{0 => two_lines}}
 
       for opts <- [[y_tolerance: 20], [y_tolerance_ratio: 3, y_tolerance: 20]] do
-        assert {:ok, %{0 => one_line}} = PdfExtractor.extract_text(@test_file_path, @items_area, opts)
+        assert {:ok, %{0 => one_line}} = PdfExtractor.extract_text(@test_file_path, @two_items_area, opts)
         refute one_line =~ "\n"
       end
     end
@@ -1758,6 +1760,337 @@ defmodule PdfExtractorTest do
     test "returns error for invalid binary without crashing the server", %{pid: pid} do
       assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_tables_from_binary("not a pdf")
       assert Process.alive?(pid)
+    end
+  end
+
+  describe "extract_chars/3" do
+    @char_keys [
+      :bottom,
+      :fill_color,
+      :font_name,
+      :font_size,
+      :left,
+      :mcid,
+      :right,
+      :stroke_color,
+      :tag,
+      :text,
+      :top,
+      :upright
+    ]
+
+    test "returns each character with its box, font and colors" do
+      assert {:ok, %{0 => chars}} = PdfExtractor.extract_chars(@test_file_path, %{0 => {0, 215, 612, 235}})
+
+      # The spaces that the PDF draws are characters too.
+      assert Enum.map_join(chars, & &1.text) == "Trabalho11 500,00 €1 500,00 €"
+      assert Enum.all?(chars, &(Enum.sort(Map.keys(&1)) == @char_keys))
+
+      assert hd(chars) == %{
+               text: "T",
+               left: 44.25,
+               top: 221.64225,
+               right: 50.158500000000004,
+               bottom: 231.39225,
+               font_name: "NimbusSans-Bold",
+               font_size: 9.75,
+               upright: true,
+               fill_color: [0.2, 0.2, 0.2],
+               stroke_color: [0.2, 0.2, 0.2],
+               mcid: nil,
+               tag: nil
+             }
+    end
+
+    test "the characters of a word make up its box" do
+      area = %{0 => {0, 215, 612, 235}}
+
+      assert {:ok, %{0 => chars}} = PdfExtractor.extract_chars(@test_file_path, area)
+      assert {:ok, %{0 => [word | _]}} = PdfExtractor.extract_words(@test_file_path, area)
+
+      letters = Enum.take(chars, 8)
+
+      assert Enum.map_join(letters, & &1.text) == word.text
+      assert {hd(letters).left, List.last(letters).right} == {word.left, word.right}
+      assert Enum.all?(letters, &(&1.top == word.top and &1.bottom == word.bottom))
+    end
+
+    test "returns every page by default, and the pages asked for" do
+      assert {:ok, pages} = PdfExtractor.extract_chars(@test_file_path)
+      assert Map.new(pages, fn {page, chars} -> {page, length(chars)} end) == %{0 => 249, 1 => 514}
+
+      assert {:ok, %{1 => chars}} = PdfExtractor.extract_chars(@test_file_path, 1)
+      assert chars == pages[1]
+    end
+
+    test "gives one list for each area, with the characters fully inside it" do
+      assert {:ok, %{0 => [none, title]}} =
+               PdfExtractor.extract_chars(@test_file_path, %{0 => [{0, 0, 10, 10}, {0, 20, 612, 60}]})
+
+      assert none == []
+      assert Enum.map_join(title, & &1.text) == "FATURAText Example Bill"
+    end
+
+    test "tells the marked content, the ligatures, the rotated and the patterned characters apart" do
+      content = """
+      /P <</MCID 3>> BDC BT /F1 12 Tf 72 700 Td (Hi) Tj ET EMC
+      BT /F1 12 Tf 72 600 Td (\\256) Tj ET
+      /Span <</ActualText (Yo)>> BDC BT /F1 12 Tf 72 500 Td (abc) Tj ET EMC
+      BT /F1 12 Tf 0 1 -1 0 300 400 Tm (U) Tj ET
+      /Pattern cs /P1 scn BT /F1 12 Tf 72 300 Td (H) Tj ET
+      """
+
+      assert {:ok, %{0 => [h, i, ligature, actual, rotated, patterned]}} =
+               PdfExtractor.extract_chars_from_binary(build_pdf(content, font: true), 0)
+
+      assert {h.text, h.mcid, h.tag} == {"H", 3, "P"}
+      assert {i.text, i.mcid, i.tag} == {"i", 3, "P"}
+      # A character keeps its ligature: expanding it is for words and text.
+      assert {ligature.text, ligature.mcid, ligature.tag} == {"ﬁ", nil, nil}
+      assert {actual.text, actual.mcid, actual.tag} == {"Yo", nil, "Span"}
+      assert {rotated.text, rotated.upright} == {"U", false}
+      assert Enum.all?([h, i, ligature, actual, patterned], & &1.upright)
+      assert {patterned.text, patterned.fill_color, patterned.stroke_color} == {"H", nil, [0.0]}
+      assert h.font_name == "Helvetica" and h.font_size == 12.0
+    end
+
+    test "reads an encrypted file with its password" do
+      opts = [password: @encrypted_file_unlock]
+
+      assert {:ok, %{0 => chars}} = PdfExtractor.extract_chars(@encrypted_file_path, 0, opts)
+      assert {:ok, %{0 => ^chars}} = PdfExtractor.extract_chars(@test_file_path, 0)
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_chars(@encrypted_file_path, 0)
+    end
+
+    test "returns an error for a file that does not exist", %{pid: pid} do
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_chars("priv/fixtures/missing.pdf")
+      assert Process.alive?(pid)
+    end
+
+    test "the binary version returns the same characters" do
+      content = File.read!(@test_file_path)
+      area = %{1 => [{0, 0, 300, 300}, {0, 300, 596, 842}]}
+
+      assert {:ok, chars} = PdfExtractor.extract_chars_from_binary(content, area)
+      assert PdfExtractor.extract_chars(@test_file_path, area) == {:ok, chars}
+    end
+
+    test "raises for invalid options" do
+      for function <- [:extract_chars, :extract_images, :extract_shapes] do
+        assert_raise ArgumentError, ~r/unknown keys \[:font\]/, fn ->
+          apply(PdfExtractor, function, [@test_file_path, 0, [font: true]])
+        end
+
+        assert_raise ArgumentError, ~r/password/, fn ->
+          apply(PdfExtractor, function, [@test_file_path, 0, [password: 1]])
+        end
+      end
+    end
+  end
+
+  describe "extract_images/3" do
+    @book_file_path "priv/fixtures/frankenstein-mary-shelley.pdf"
+    @cover %{
+      name: "Image0",
+      left: 0.0,
+      top: 0.0,
+      right: 612.0,
+      bottom: 792.0,
+      pixel_width: 1600,
+      pixel_height: 2400,
+      bits: 8,
+      color_space: "DeviceRGB",
+      mask: false
+    }
+    @logo %{
+      name: "X5",
+      left: 76.31999682,
+      top: 138.71999422,
+      right: 117.11999512,
+      bottom: 171.11999287000003,
+      pixel_width: 170,
+      pixel_height: 135,
+      bits: 8,
+      color_space: "DeviceRGB",
+      mask: false
+    }
+
+    test "lists the images of each page with their box and the size of their picture" do
+      assert PdfExtractor.extract_images(@book_file_path, [0, 1, 2]) ==
+               {:ok, %{0 => [@cover], 1 => [@logo], 2 => []}}
+    end
+
+    test "a page without images gives an empty list" do
+      assert PdfExtractor.extract_images(@test_file_path) == {:ok, %{0 => [], 1 => []}}
+    end
+
+    test "gives one list for each area, with the images fully inside it" do
+      areas = %{1 => [{0, 0, 612, 200}, {0, 200, 612, 792}, {80, 140, 110, 170}]}
+
+      assert PdfExtractor.extract_images(@book_file_path, areas) == {:ok, %{1 => [[@logo], [], []]}}
+    end
+
+    test "reads the images written inside the page content" do
+      content =
+        "q 100 0 0 50 72 600 cm BI /W 2 /H 2 /CS /G /BPC 8 ID abcd EI Q " <>
+          "q 20 0 0 20 300 300 cm BI /W 8 /H 1 /IM true /BPC 1 ID U EI Q " <>
+          "q 10 0 0 10 400 400 cm BI /W 1 /H 1 /CS /CMYK /BPC 8 ID abcd EI Q "
+
+      assert {:ok, %{0 => [gray, stencil, cmyk]}} = PdfExtractor.extract_images_from_binary(build_pdf(content, []), 0)
+
+      assert gray == %{
+               name: nil,
+               left: 72.0,
+               top: 142.0,
+               right: 172.0,
+               bottom: 192.0,
+               pixel_width: 2,
+               pixel_height: 2,
+               bits: 8,
+               color_space: "DeviceGray",
+               mask: false
+             }
+
+      assert stencil == %{
+               name: nil,
+               left: 300.0,
+               top: 472.0,
+               right: 320.0,
+               bottom: 492.0,
+               pixel_width: 8,
+               pixel_height: 1,
+               bits: 1,
+               color_space: nil,
+               mask: true
+             }
+
+      assert {cmyk.color_space, cmyk.pixel_width, cmyk.pixel_height} == {"DeviceCMYK", 1, 1}
+    end
+
+    test "the box of an image renders as its picture" do
+      box = {@logo.left, @logo.top, @logo.right, @logo.bottom}
+
+      assert {:ok, %{1 => png}} = PdfExtractor.render_pages(@book_file_path, %{1 => box}, width: @logo.pixel_width)
+      assert png_size(png) == {@logo.pixel_width, @logo.pixel_height}
+    end
+
+    test "the binary version returns the same images" do
+      content = File.read!(@book_file_path)
+
+      assert PdfExtractor.extract_images_from_binary(content, [0, 1]) == {:ok, %{0 => [@cover], 1 => [@logo]}}
+    end
+
+    test "returns an error for bytes that are not a PDF", %{pid: pid} do
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_images_from_binary("not a PDF", 0)
+      assert Process.alive?(pid)
+    end
+  end
+
+  describe "extract_shapes/3" do
+    # A red line, a blue rectangle with a gray outline, a filled curve, an outlined triangle, a
+    # path that is never painted, and a dashed line.
+    @shapes_content """
+    2 w 1 0 0 RG 72 700 m 300 700 l S
+    0 0 1 rg 0.5 G 100 500 200 100 re B
+    0 1 0 0 k 72 300 m 100 350 150 350 200 300 c f
+    50 50 m 60 60 l 70 50 l h S
+    10 10 5 5 re n
+    [3 1] 0 d 400 100 m 400 200 l S
+    """
+
+    test "returns the lines, then the rectangles, then the curves" do
+      assert {:ok, %{0 => [red, dashed, rect, bend, triangle]}} =
+               PdfExtractor.extract_shapes_from_binary(build_pdf(@shapes_content, []), 0)
+
+      assert red == %{
+               type: :line,
+               left: 72.0,
+               top: 92.0,
+               right: 300.0,
+               bottom: 92.0,
+               line_width: 2.0,
+               stroke: true,
+               fill: false,
+               stroke_color: [1.0, 0.0, 0.0],
+               fill_color: [0.0],
+               points: [{72.0, 92.0}, {300.0, 92.0}]
+             }
+
+      assert {dashed.type, dashed.left, dashed.right, dashed.top, dashed.bottom} ==
+               {:line, 400.0, 400.0, 592.0, 692.0}
+
+      assert rect == %{
+               type: :rect,
+               left: 100.0,
+               top: 192.0,
+               right: 300.0,
+               bottom: 292.0,
+               line_width: 2.0,
+               stroke: true,
+               fill: true,
+               stroke_color: [0.5],
+               fill_color: [0.0, 0.0, 1.0],
+               points: [{100.0, 292.0}, {300.0, 292.0}, {300.0, 192.0}, {100.0, 192.0}]
+             }
+
+      # A curve lists where each of its parts ends, not the points that bend it.
+      assert {bend.type, bend.stroke, bend.fill, bend.fill_color} == {:curve, false, true, [0.0, 1.0, 0.0, 0.0]}
+      assert bend.points == [{72.0, 492.0}, {200.0, 492.0}]
+
+      assert {triangle.type, triangle.stroke, triangle.fill} == {:curve, true, false}
+      assert triangle.points == [{50.0, 742.0}, {60.0, 732.0}, {70.0, 742.0}, {50.0, 742.0}]
+      assert {triangle.left, triangle.top, triangle.right, triangle.bottom} == {50.0, 732.0, 70.0, 742.0}
+    end
+
+    test "counts the shapes of an invoice" do
+      assert {:ok, pages} = PdfExtractor.extract_shapes(@test_file_path)
+
+      assert Map.new(pages, fn {page, shapes} -> {page, Enum.frequencies_by(shapes, & &1.type)} end) ==
+               %{0 => %{rect: 2, curve: 3}, 1 => %{line: 2, rect: 735, curve: 2}}
+
+      assert [across, down] = Enum.filter(pages[1], &(&1.type == :line))
+      assert {across.left, across.right, across.top, across.bottom} == {0.0, 595.2756, 544.25195, 544.25195}
+      assert {down.left, down.right, down.top, down.bottom} == {175.74803, 175.74803, 544.25195, 841.88975}
+      assert across.line_width == 0.5
+    end
+
+    test "the shapes behind a table give its borders" do
+      area = %{0 => {0, 180, 612, 215}}
+
+      assert {:ok, %{0 => shapes}} = PdfExtractor.extract_shapes(@test_file_path, area)
+      assert shapes |> Enum.flat_map(&[&1.left, &1.right]) |> Enum.uniq() |> Enum.sort() == @column_lines
+      assert shapes |> Enum.flat_map(&[&1.top, &1.bottom]) |> Enum.uniq() |> Enum.sort() == [190.5, 211.5]
+    end
+
+    test "gives one list for each area, with the shapes fully inside it" do
+      pdf = build_pdf(@shapes_content, [])
+
+      assert {:ok, %{0 => [[dashed, triangle], []]}} =
+               PdfExtractor.extract_shapes_from_binary(pdf, %{0 => [{0, 500, 612, 792}, {0, 0, 10, 10}]})
+
+      assert {dashed.type, triangle.type} == {:line, :curve}
+    end
+
+    test "a shape that crosses the page edge keeps its real box" do
+      assert {:ok, %{0 => [line, rect]}} = PdfExtractor.extract_shapes("priv/fixtures/off-page-edge.pdf", 0)
+
+      assert {line.type, line.left, line.right} == {:line, 100.0, 100.0}
+      assert {rect.type, rect.left, rect.right} == {:rect, -10.0, 190.0}
+    end
+
+    test "the binary version returns the same shapes" do
+      content = File.read!(@test_file_path)
+
+      assert {:ok, shapes} = PdfExtractor.extract_shapes_from_binary(content, 0)
+      assert PdfExtractor.extract_shapes(@test_file_path, 0) == {:ok, shapes}
+    end
+
+    test "reads an encrypted file with its password" do
+      opts = [password: @encrypted_file_unlock]
+
+      assert {:ok, %{0 => shapes}} = PdfExtractor.extract_shapes(@encrypted_file_path, 0, opts)
+      assert length(shapes) == 5
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_shapes(@encrypted_file_path, 0)
     end
   end
 
