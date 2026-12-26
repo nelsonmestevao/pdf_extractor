@@ -32,6 +32,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add public types and specs to `PdfExtractor`, so Dialyzer can check calls to it. Areas accept floats, such as the edges of a table.
 - Rewrite the README and the function docs, and add guides for getting started, pages and areas, text and words, tables, rendering, errors and timeouts, and deployment.
 - Add benchmarks, run with `mix bench`, and publish their reports in the documentation.
+- Add the `:explicit` table strategy to `extract_tables/3` and `extract_tables_from_binary/3`, with `:explicit_vertical_lines` and `:explicit_horizontal_lines` to give the lines of a table yourself.
+- Add the options that tune how tables are found: `:snap_tolerance`, `:join_tolerance` and `:intersection_tolerance` with their `_x_` and `_y_` forms, `:edge_min_length`, `:edge_min_length_prefilter`, `:min_words_vertical`, `:min_words_horizontal`, `:text_x_tolerance` and `:text_y_tolerance`.
+- Add `cells: true` option to `extract_tables/3` and `extract_tables_from_binary/3` to get the box of each cell, which can be used as an area.
+- Add `search/4` and `search_from_binary/4` to find text, as plain text or as a regular expression, and get the box around each match.
+- Add `extract_text_lines/3` and `extract_text_lines_from_binary/3` to get every line of text with its box.
+- Add `extract_hyperlinks/3` and `extract_hyperlinks_from_binary/3` to get the links of a page with their addresses and boxes.
+- Add `extract_annotations/3` and `extract_annotations_from_binary/3` to get every annotation of a page, such as notes and highlights, with its kind, title, contents and box.
+- Add the options that set how characters become words to `extract_text/3`, `extract_words/3`, `search/4`, `extract_text_lines/3` and their `_from_binary` versions: `:x_tolerance`, `:y_tolerance`, `:x_tolerance_ratio`, `:y_tolerance_ratio`, `:keep_blank_chars`, `:split_at_punctuation`, `:expand_ligatures`, `:use_text_flow`, `:line_dir`, `:char_dir`, `:line_dir_rotated` and `:char_dir_rotated`.
+- Add the options that set how text is laid out to `extract_text/3`, `search/4` and `extract_text_lines/3`: `:x_density`, `:y_density`, `:x_shift`, `:y_shift`, `:layout_width`, `:layout_height`, `:layout_width_chars`, `:layout_height_chars`, `:line_dir_render` and `:char_dir_render`. `search/4` now takes `:layout` too.
+- Add the same options to `extract_tables/3` under a `text_` prefix, such as `:text_keep_blank_chars` and `:text_layout`.
+- Add `color: true` option to `extract_words/3` and `extract_words_from_binary/3` to get the fill and stroke color of each word, and `direction: true` to get whether it is upright and the way it reads.
+- Add `extract_chars/3` and `extract_chars_from_binary/3` to get every character of a page with its box, font, colors and marked content tag.
+- Add `extract_images/3` and `extract_images_from_binary/3` to list the images of a page with their boxes, pixel sizes and color spaces.
+- Add `extract_shapes/3` and `extract_shapes_from_binary/3` to get the lines, rectangles and curves drawn on a page.
+- Add `:area_mode` option to the functions that take areas, apart from `render_pages/3`. `:crop` also keeps what the edge of an area cuts through, and `:outside` keeps what lies outside the area. The default, `:within`, works as before.
+- Add `extract_text_boxes/3` and `extract_text_boxes_from_binary/3` to get the blocks of text of a page, such as paragraphs and columns, in reading order.
+- Add `:dedupe_chars` and `:dedupe_tolerance` options to drop characters that are drawn twice on top of each other, and `:unicode_norm` to rewrite characters in a Unicode normal form.
+- Add `:repair`, `:repair_setting` and `:gs_path` options to all functions, to read a copy of the PDF that Ghostscript repairs first.
+- Add `strict: true` option to `extract_metadata/2` and `extract_metadata_from_binary/2` to get an error for metadata that cannot be read.
+- Add `:height` option to `render_pages/3` and `render_pages_from_binary/3` to set the height of the image in pixels.
+- Add `render_table_finder/3` and `render_table_finder_from_binary/3` to draw a page with the edges, crossings and cells that the table finder sees.
+- Add `extract_structure_tree/3` and `extract_structure_tree_from_binary/3` to read the headings, paragraphs, figures and other elements of a tagged PDF.
+- Add `:mcid` and `:tag` to the images and shapes that `extract_images/3` and `extract_shapes/3` return, to match them with the elements of the structure tree.
+- Fix `extract_metadata/2` returning a Python object for a metadata value that cannot be read. The value is now `nil`.
 
 ## [0.11.0] - 2026-10-18
 

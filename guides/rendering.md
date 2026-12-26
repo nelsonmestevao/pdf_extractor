@@ -22,9 +22,14 @@ is exactly that wide, and the height follows the shape of the page.
 For example, `width: 333` gives a 333 × 431 PNG on page `0` of the sample
 invoice.
 
+Use `:height` in the same way when the height is what must fit. The
+image is exactly that high, and the width follows. For example,
+`height: 400` gives a 310 × 400 PNG of the same page.
+
 Use `:resolution` to keep the same scale across pages of different sizes.
 Give a positive number of pixels per inch. The default is `72`, or one
-pixel per PDF point. Passing both options raises `ArgumentError`.
+pixel per PDF point. Passing more than one of the three options raises
+`ArgumentError`.
 
 An image of more than 50 million pixels returns an error. PdfExtractor
 draws the full page and then cuts out the area, so a small area with a
@@ -90,3 +95,33 @@ String.split(text, "\n")
 #   "Mais trabalho 1 25,59 € 25,59 €"
 # ]
 ```
+
+## See what the table finder sees
+
+`PdfExtractor.render_table_finder/3` draws the page with the work of the
+table finder on top. Use it when `PdfExtractor.extract_tables/3` misses
+a table or splits its cells in the wrong place.
+
+```elixir
+area = %{0 => {0, 180, 595, 260}}
+opts = [vertical_strategy: :text, horizontal_strategy: :text]
+{:ok, %{0 => debug}} = PdfExtractor.render_table_finder(file, area, opts ++ [width: 1190])
+File.write!("items-debug.png", debug)
+# :ok
+```
+
+Open `items-debug.png`. It shows three things.
+
+- A red line for each edge that the finder uses.
+- A blue circle where two edges cross.
+- A light blue fill for each cell of a table that it found.
+
+In this image, one red line runs down through the first price. That is
+why the `:text` strategy [splits that price](tables.md#when-a-table-or-its-rows-are-missing)
+into two cells.
+
+The function takes the options of `PdfExtractor.extract_tables/3` and
+the image options above. Pass the options of the call you want to
+check, and the image shows what that call works from.
+
+A box with one cell is not a table. It gets red lines but no fill.

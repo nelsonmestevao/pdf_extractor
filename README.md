@@ -12,11 +12,18 @@ binary and choose whole pages or a specific area.
 ## What you can extract
 
 - Text from pages or areas
-- Words with their positions and optional font names and sizes
+- Words and lines with their positions, and optional font names and sizes
+- Blocks of text, such as paragraphs and columns, in reading order
+- Matches of a text search with their positions
 - Tables with their positions and rows of cells
+- Links, notes and other annotations
+- Single characters with their fonts and colors
+- Images with their positions and pixel sizes
+- Drawn lines, rectangles and curves
+- The headings, paragraphs and figures of tagged PDFs
 - Page sizes, edges and rotations
 - Document metadata such as the author and creation date
-- PNG images of pages or areas
+- PNG images of pages or areas, also with the borders the table finder sees
 
 ## Requirements
 
@@ -85,6 +92,9 @@ The last line shows the PNG signature. Use `File.write!/2` to save `png`.
 - [Pages and areas](guides/pages-and-areas.md)
 - [Text and words](guides/text-and-words.md)
 - [Tables](guides/tables.md)
+- [Links and annotations](guides/links-and-annotations.md)
+- [Characters, images and shapes](guides/characters-images-and-shapes.md)
+- [Tagged PDFs](guides/tagged-pdfs.md)
 - [Rendering](guides/rendering.md)
 - [Errors and timeouts](guides/errors-and-timeouts.md)
 - [Deployment](guides/deployment.md)
