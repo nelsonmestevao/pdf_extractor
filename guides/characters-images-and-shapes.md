@@ -55,7 +55,8 @@ for red, green and blue, or four for cyan, magenta, yellow and black.
 
 In a tagged PDF, `:tag` names the marked content that a character is
 in, such as `"P"` for a paragraph, and `:mcid` is its number. Both are
-`nil` when the PDF has no tags.
+`nil` when the PDF has no tags. Images and shapes have the same two
+fields. See [Tagged PDFs](tagged-pdfs.md) for how to use them.
 
 ## List the images
 
@@ -67,7 +68,7 @@ book = "priv/fixtures/frankenstein-mary-shelley.pdf"
 image
 # %{name: "X5", left: 76.31999682, top: 138.71999422, right: 117.11999512,
 #   bottom: 171.11999287000003, pixel_width: 170, pixel_height: 135,
-#   bits: 8, color_space: "DeviceRGB", mask: false}
+#   bits: 8, color_space: "DeviceRGB", mask: false, mcid: nil, tag: nil}
 ```
 
 The box says where the image sits on the page, in PDF points.

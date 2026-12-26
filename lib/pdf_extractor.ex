@@ -99,7 +99,7 @@ defmodule PdfExtractor do
                         Keyword.keys(@table_cell_settings),
                       &{&1, nil}
                     )
-  @render_defaults [width: nil, resolution: nil, antialias: false]
+  @render_defaults [width: nil, height: nil, resolution: nil, antialias: false]
 
   # What each option accepts. The server checks `:name` and `:timeout`.
   @option_types Map.new(
@@ -123,6 +123,7 @@ defmodule PdfExtractor do
                     strict: :boolean,
                     antialias: :boolean,
                     width: :positive_integer,
+                    height: :positive_integer,
                     resolution: :positive_number,
                     vertical_strategy: {:one_of, @table_strategies},
                     horizontal_strategy: {:one_of, @table_strategies}
@@ -235,7 +236,9 @@ defmodule PdfExtractor do
           pixel_height: pos_integer() | nil,
           bits: pos_integer() | nil,
           color_space: String.t() | nil,
-          mask: boolean()
+          mask: boolean(),
+          mcid: non_neg_integer() | nil,
+          tag: String.t() | nil
         }
 
   @typedoc """
@@ -254,7 +257,26 @@ defmodule PdfExtractor do
           fill: boolean(),
           stroke_color: color(),
           fill_color: color(),
-          points: [{float(), float()}]
+          points: [{float(), float()}],
+          mcid: non_neg_integer() | nil,
+          tag: String.t() | nil
+        }
+
+  @typedoc """
+  An element of the structure tree of a tagged PDF, such as a heading or a paragraph. `:type` is
+  its tag, such as `"H1"` or `"P"`. `:mcids` are the numbers of the marked content it holds on the
+  page, which characters, images and shapes carry as `:mcid`. `:children` are the elements inside
+  it.
+  """
+  @type structure_element :: %{
+          type: String.t() | nil,
+          id: String.t() | nil,
+          title: String.t() | nil,
+          lang: String.t() | nil,
+          alt_text: String.t() | nil,
+          actual_text: String.t() | nil,
+          mcids: [non_neg_integer()],
+          children: [structure_element()]
         }
 
   @typedoc """
@@ -500,6 +522,7 @@ defmodule PdfExtractor do
   @type render_option ::
           option()
           | {:width, pos_integer() | nil}
+          | {:height, pos_integer() | nil}
           | {:resolution, number() | nil}
           | {:antialias, boolean()}
 
@@ -1508,6 +1531,9 @@ defmodule PdfExtractor do
     or `"DeviceGray"`.
   - `:mask` is `true` for a stencil, an image that only says where to
     paint the current color.
+  - `:mcid` and `:tag` are the number and the name of the marked content
+    that the image is in, such as `"Figure"`. Both are `nil` in a PDF
+    without tags. See `extract_structure_tree/3`.
 
   A value that the PDF does not give is `nil`.
 
@@ -1538,7 +1564,9 @@ defmodule PdfExtractor do
              pixel_height: 2400,
              bits: 8,
              color_space: "DeviceRGB",
-             mask: false
+             mask: false,
+             mcid: nil,
+             tag: nil
            }
          ]
        }}
@@ -1614,6 +1642,8 @@ defmodule PdfExtractor do
     `{x, y}` in PDF points from the top left of the page. For a curve,
     these are the points where each of its parts ends, and the box goes
     around those points. A bend between two of them can reach outside it.
+  - `:mcid` and `:tag` are the number and the name of the marked content
+    that the shape is in. Both are `nil` in a PDF without tags.
 
   These are the shapes that `extract_tables/3` builds tables from. Use
   them to see why a table is found or missed, or to pass their edges as
@@ -1646,7 +1676,9 @@ defmodule PdfExtractor do
         fill: true,
         stroke_color: [0.0],
         fill_color: [0.22745098, 0.22745098, 0.22745098],
-        points: [{357.75, 190.5}, {432.75, 190.5}, {432.75, 211.5}, {357.75, 211.5}]
+        points: [{357.75, 190.5}, {432.75, 190.5}, {432.75, 211.5}, {357.75, 211.5}],
+        mcid: nil,
+        tag: nil
       }
 
   """
@@ -2170,13 +2202,15 @@ defmodule PdfExtractor do
 
   - `:width` sets the width of each page or area in pixels. Use a positive
     integer. The height scales with the width.
+  - `:height` sets the height of each page or area in pixels. Use a positive
+    integer. The width scales with the height.
   - `:resolution` sets the number of pixels per inch. Use a positive number.
-    If you omit both size options, the default is 72 pixels per inch.
+    If you omit all size options, the default is 72 pixels per inch.
   - `:antialias` smooths the edges of text and lines when `true`. It defaults
     to `false`.
 
-  Passing both `:width` and `:resolution`, an invalid size or a non-boolean
-  `:antialias` raises `ArgumentError`.
+  Passing more than one of `:width`, `:height` and `:resolution`, an invalid
+  size or a non-boolean `:antialias` raises `ArgumentError`.
 
   Returns an error when the image of the full page, before an area is cut out of it, has more pixels
   than the `:max_pixels` limit in the application config (default: 50 million).
@@ -2206,10 +2240,7 @@ defmodule PdfExtractor do
   def render_pages(file_path, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_render_opts!(opts)
 
-    options =
-      opts |> Map.take([:width, :resolution, :antialias]) |> Map.merge(source_options(opts))
-
-    call(name, :render_pages, [file_path, pages, options], timeout)
+    call(name, :render_pages, [file_path, pages, render_options(opts)], timeout)
   end
 
   @doc """
@@ -2235,10 +2266,205 @@ defmodule PdfExtractor do
   def render_pages_from_binary(binary, pages \\ [], opts \\ []) do
     %{timeout: timeout, name: name} = opts = validate_render_opts!(opts)
 
-    options =
-      opts |> Map.take([:width, :resolution, :antialias]) |> Map.merge(source_options(opts))
+    call(name, :render_pages_from_binary, [binary, pages, render_options(opts)], timeout)
+  end
 
-    call(name, :render_pages_from_binary, [binary, pages, options], timeout)
+  @doc """
+  Renders pages of a PDF file as PNG images with what the table finder sees drawn on top.
+
+  Use it to see why `extract_tables/3` finds a table, misses it or splits
+  it. Each image shows the page or area, and on top of it:
+
+  - a red line for each edge that the table finder uses,
+  - a blue circle where two edges cross,
+  - a light blue fill for each cell of a table that it found. A box
+    with one cell is not a table, so it gets no fill.
+
+  Returns `{:ok, by_page}` with one PNG binary per page, or one per area
+  for a list of areas.
+
+  The function takes the options of `extract_tables/3`, so that the image
+  shows what a call with the same options works from. `:cells` and the
+  options for the text of cells change nothing here. It also takes the
+  image options of `render_pages/3`: `:width`, `:height`, `:resolution`
+  and `:antialias`.
+
+  Returns `{:error, exception}` if the server cannot read the file or
+  draw the selection. See `extract_text/3` for pages, areas, shared
+  options and errors.
+
+  ## Examples
+
+    See the edges of the default strategy.
+
+      iex> {:ok, %{0 => png}} = PdfExtractor.render_table_finder("priv/fixtures/fatura.pdf", 0)
+      ...> <<signature::binary-size(8), _::binary-size(8), width::32, height::32, _::binary>> = png
+      ...> {signature, width, height}
+      {<<137, 80, 78, 71, 13, 10, 26, 10>>, 612, 792}
+
+    Look closely at one part of the page with other settings.
+
+      iex> {:ok, %{0 => png}} =
+      ...>   PdfExtractor.render_table_finder(
+      ...>     "priv/fixtures/fatura.pdf",
+      ...>     %{0 => {0, 180, 612, 260}},
+      ...>     vertical_strategy: :text,
+      ...>     horizontal_strategy: :text,
+      ...>     width: 1224
+      ...>   )
+      ...>
+      ...> <<_::binary-size(16), width::32, height::32, _::binary>> = png
+      ...> {width, height}
+      {1224, 160}
+
+  """
+  @spec render_table_finder(file_path :: String.t(), pages(), [render_option() | table_option()]) ::
+          result(binary())
+  def render_table_finder(file_path, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_table_finder_opts!(opts)
+    call(name, :render_table_finder, [file_path, pages, table_finder_options(opts)], timeout)
+  end
+
+  @doc """
+  Renders pages of PDF bytes in memory with what the table finder sees drawn on top.
+
+  Returns `{:ok, by_page}` with one PNG binary per page, or one per area
+  for a list of areas. Returns `{:error, exception}` if the server cannot
+  read the binary or draw the selection.
+
+  See `render_table_finder/3` for what the image shows and its options,
+  and `extract_text/3` for pages, areas, shared options and errors.
+
+  ## Examples
+
+      iex> content = File.read!("priv/fixtures/fatura.pdf")
+      ...> {:ok, %{0 => png}} = PdfExtractor.render_table_finder_from_binary(content, 0, width: 306)
+      ...> <<_::binary-size(16), width::32, height::32, _::binary>> = png
+      ...> {width, height}
+      {306, 396}
+
+  """
+  @spec render_table_finder_from_binary(binary(), pages(), [render_option() | table_option()]) ::
+          result(binary())
+  def render_table_finder_from_binary(binary, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_table_finder_opts!(opts)
+
+    call(
+      name,
+      :render_table_finder_from_binary,
+      [binary, pages, table_finder_options(opts)],
+      timeout
+    )
+  end
+
+  @doc """
+  Reads the structure tree of a tagged PDF file and returns `{:ok, by_page}`.
+
+  A tagged PDF says what each part of a page is: a heading, a paragraph,
+  a figure, a table cell. The tags form a tree. Screen readers use it,
+  and it gives the reading order that the author meant.
+
+  Each page number maps to the list of the top elements that have
+  content on that page. A page with no tagged content, and any page of a
+  PDF without tags, gives `[]`.
+
+  Pass a page number or a list of page numbers. The function does not
+  take areas.
+
+  Each element is a map with these keys.
+
+  - `:type` is the tag of the element, such as `"Document"`, `"H1"`,
+    `"P"`, `"Figure"` or `"Table"`.
+  - `:children` is the list of the elements inside it, in reading order.
+  - `:mcids` is the list of the numbers of the marked content that the
+    element holds on this page. `extract_chars/3`, `extract_images/3`
+    and `extract_shapes/3` give the same number as `:mcid`, so you can
+    find the content of an element.
+  - `:alt_text` is the text that describes the element, as for a figure.
+  - `:actual_text` is the text that the element stands for.
+  - `:lang` is the language of the element, such as `"en-GB"`.
+  - `:title` and `:id` are the title and the identifier of the element.
+
+  A value that the PDF does not give is `nil`.
+
+  Returns `{:error, exception}` if the server cannot read the file. See
+  `extract_text/3` for shared options and errors.
+
+  ## Examples
+
+    Read the tags of a page.
+
+      iex> {:ok, %{0 => [document]}} =
+      ...>   PdfExtractor.extract_structure_tree("priv/fixtures/tagged.pdf", 0)
+      ...>
+      ...> document.type
+      "Document"
+      iex> Enum.map(document.children, &{&1.type, &1.mcids})
+      [{"H1", [0]}, {"P", [1]}, {"Figure", [2]}, {"Sect", []}]
+
+    Read the text of the heading.
+
+      iex> {:ok, %{0 => [document]}} =
+      ...>   PdfExtractor.extract_structure_tree("priv/fixtures/tagged.pdf", 0)
+      ...>
+      ...> heading = Enum.find(document.children, &(&1.type == "H1"))
+      ...> {:ok, %{0 => chars}} = PdfExtractor.extract_chars("priv/fixtures/tagged.pdf", 0)
+      ...> chars |> Enum.filter(&(&1.mcid in heading.mcids)) |> Enum.map_join(& &1.text)
+      "Annual report"
+
+    Read the description of a figure.
+
+      iex> {:ok, %{0 => [document]}} =
+      ...>   PdfExtractor.extract_structure_tree("priv/fixtures/tagged.pdf", 0)
+      ...>
+      ...> Enum.find(document.children, &(&1.type == "Figure"))
+      %{
+        type: "Figure",
+        id: nil,
+        title: nil,
+        lang: nil,
+        alt_text: "A blue box that stands for a chart",
+        actual_text: nil,
+        mcids: [2],
+        children: []
+      }
+
+  """
+  @spec extract_structure_tree(file_path :: String.t(), page() | [page()], [option()]) ::
+          {:ok, %{optional(page()) => [structure_element()]}} | {:error, Exception.t()}
+  def extract_structure_tree(file_path, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts)
+    call(name, :extract_structure_tree, [file_path, pages, source_options(opts)], timeout)
+  end
+
+  @doc """
+  Reads the structure tree of tagged PDF bytes in memory.
+
+  Returns `{:ok, by_page}` with a list of elements per page. Returns
+  `{:error, exception}` if the server cannot read the binary.
+
+  See `extract_structure_tree/3` for the element fields, and
+  `extract_text/3` for shared options and errors.
+
+  ## Examples
+
+      iex> content = File.read!("priv/fixtures/tagged.pdf")
+      ...> {:ok, %{1 => [document]}} = PdfExtractor.extract_structure_tree_from_binary(content, 1)
+      ...> Enum.map(document.children, & &1.type)
+      ["H2", "P"]
+
+  """
+  @spec extract_structure_tree_from_binary(binary(), page() | [page()], [option()]) ::
+          {:ok, %{optional(page()) => [structure_element()]}} | {:error, Exception.t()}
+  def extract_structure_tree_from_binary(binary, pages \\ [], opts \\ []) do
+    %{timeout: timeout, name: name} = opts = validate_opts!(opts)
+
+    call(
+      name,
+      :extract_structure_tree_from_binary,
+      [binary, pages, source_options(opts)],
+      timeout
+    )
   end
 
   @doc """
@@ -2475,8 +2701,12 @@ defmodule PdfExtractor do
   end
 
   defp validate_table_opts!(opts) do
-    opts = validate_opts!(opts, @table_defaults ++ @reading_defaults ++ @area_defaults)
+    opts
+    |> validate_opts!(@table_defaults ++ @reading_defaults ++ @area_defaults)
+    |> validate_explicit_lines!()
+  end
 
+  defp validate_explicit_lines!(opts) do
     for {strategy, lines} <- [
           vertical_strategy: :explicit_vertical_lines,
           horizontal_strategy: :explicit_horizontal_lines
@@ -2503,14 +2733,33 @@ defmodule PdfExtractor do
     })
   end
 
-  defp validate_render_opts!(opts) do
-    opts = validate_opts!(opts, @render_defaults)
+  defp validate_render_opts!(opts, extra_defaults \\ []) do
+    opts = validate_opts!(opts, @render_defaults ++ extra_defaults)
 
-    if opts.width && opts.resolution do
-      raise ArgumentError, ":width and :resolution cannot be given together"
+    case Enum.filter([:width, :height, :resolution], &opts[&1]) do
+      [_one, _two | _more] = sizes ->
+        raise ArgumentError,
+              Enum.map_join(sizes, " and ", &inspect/1) <> " cannot be given together"
+
+      _one_or_none ->
+        opts
     end
+  end
 
+  defp validate_table_finder_opts!(opts) do
     opts
+    |> validate_render_opts!(@table_defaults ++ @reading_defaults ++ @area_defaults)
+    |> validate_explicit_lines!()
+  end
+
+  defp table_finder_options(opts) do
+    Map.put(render_options(opts), :settings, given(opts, @table_settings))
+  end
+
+  defp render_options(opts) do
+    opts
+    |> Map.take([:width, :height, :resolution, :antialias])
+    |> Map.merge(source_options(opts))
   end
 
   # Server

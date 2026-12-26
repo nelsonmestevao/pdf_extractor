@@ -1900,7 +1900,9 @@ defmodule PdfExtractorTest do
       pixel_height: 2400,
       bits: 8,
       color_space: "DeviceRGB",
-      mask: false
+      mask: false,
+      mcid: nil,
+      tag: nil
     }
     @logo %{
       name: "X5",
@@ -1912,7 +1914,9 @@ defmodule PdfExtractorTest do
       pixel_height: 135,
       bits: 8,
       color_space: "DeviceRGB",
-      mask: false
+      mask: false,
+      mcid: nil,
+      tag: nil
     }
 
     test "lists the images of each page with their box and the size of their picture" do
@@ -1948,7 +1952,9 @@ defmodule PdfExtractorTest do
                pixel_height: 2,
                bits: 8,
                color_space: "DeviceGray",
-               mask: false
+               mask: false,
+               mcid: nil,
+               tag: nil
              }
 
       assert stencil == %{
@@ -1961,7 +1967,9 @@ defmodule PdfExtractorTest do
                pixel_height: 1,
                bits: 1,
                color_space: nil,
-               mask: true
+               mask: true,
+               mcid: nil,
+               tag: nil
              }
 
       assert {cmyk.color_space, cmyk.pixel_width, cmyk.pixel_height} == {"DeviceCMYK", 1, 1}
@@ -2013,7 +2021,9 @@ defmodule PdfExtractorTest do
                fill: false,
                stroke_color: [1.0, 0.0, 0.0],
                fill_color: [0.0],
-               points: [{72.0, 92.0}, {300.0, 92.0}]
+               points: [{72.0, 92.0}, {300.0, 92.0}],
+               mcid: nil,
+               tag: nil
              }
 
       assert {dashed.type, dashed.left, dashed.right, dashed.top, dashed.bottom} ==
@@ -2030,7 +2040,9 @@ defmodule PdfExtractorTest do
                fill: true,
                stroke_color: [0.5],
                fill_color: [0.0, 0.0, 1.0],
-               points: [{100.0, 292.0}, {300.0, 292.0}, {300.0, 192.0}, {100.0, 192.0}]
+               points: [{100.0, 292.0}, {300.0, 292.0}, {300.0, 192.0}, {100.0, 192.0}],
+               mcid: nil,
+               tag: nil
              }
 
       # A curve lists where each of its parts ends, not the points that bend it.
@@ -2924,6 +2936,318 @@ defmodule PdfExtractorTest do
     end
   end
 
+  describe "render height" do
+    test "renders whole pages exactly at the requested height" do
+      assert wrong_heights(&PdfExtractor.render_pages(@test_file_path, 0, height: &1)) == []
+      assert wrong_heights(&PdfExtractor.render_pages(@cropbox_file_path, 0, height: &1)) == []
+    end
+
+    test "renders areas exactly at the requested height" do
+      for area <- [{0, 100, 612, 150}, {0, 100, 306, 150}, {100, 0, 150, 792}, {100, 396, 150, 792}] do
+        assert {area, wrong_heights(&PdfExtractor.render_pages(@test_file_path, %{0 => area}, height: &1))} ==
+                 {area, []}
+      end
+
+      area = {100, 300, 250, 350}
+      assert wrong_heights(&PdfExtractor.render_pages(@cropbox_file_path, %{0 => area}, height: &1)) == []
+    end
+
+    test "renders areas as tall as the visible page or taller exactly at the requested height" do
+      # The size `extract_page_info/3` gives, which is taller than the CropBox.
+      area = {0, 0, 612, 792}
+      assert wrong_heights(&PdfExtractor.render_pages(@cropbox_file_path, %{0 => area}, height: &1)) == []
+    end
+
+    test "keeps the proportions of the visible page and of areas" do
+      assert {:ok, %{0 => png}} = PdfExtractor.render_pages(@cropbox_file_path, 0, height: 200)
+      assert png_size(png) == {150, 200}
+
+      assert {:ok, %{0 => png}} =
+               PdfExtractor.render_pages(@test_file_path, %{0 => {0, 0, 300, 300}}, height: 200)
+
+      assert png_size(png) == {200, 200}
+
+      assert {:ok, %{0 => png}} = PdfExtractor.render_pages(@test_file_path, 0, height: 792)
+      assert png_size(png) == {612, 792}
+    end
+
+    test "gives the same image as the width that goes with it" do
+      assert {:ok, %{0 => by_height}} = PdfExtractor.render_pages(@test_file_path, 0, height: 396)
+      assert {:ok, %{0 => by_width}} = PdfExtractor.render_pages(@test_file_path, 0, width: 306)
+      assert png_size(by_height) == png_size(by_width)
+    end
+
+    test "the binary version and a list of areas take the height" do
+      content = File.read!(@test_file_path)
+      areas = %{0 => [{0, 0, 612, 100}, {0, 100, 306, 300}]}
+
+      assert {:ok, %{0 => [first, second]}} = PdfExtractor.render_pages_from_binary(content, areas, height: 50)
+      assert png_size(first) == {306, 50}
+      assert png_size(second) == {76, 50}
+    end
+
+    test "raises for more than one size, and for a height that is not a positive integer" do
+      for {opts, message} <- [
+            {[width: 100, height: 100], ":width and :height cannot be given together"},
+            {[height: 100, resolution: 72], ":height and :resolution cannot be given together"},
+            {[width: 100, resolution: 72], ":width and :resolution cannot be given together"},
+            {[width: 1, height: 2, resolution: 3], ":width and :height and :resolution cannot be given together"}
+          ] do
+        assert_raise ArgumentError, message, fn -> PdfExtractor.render_pages(@test_file_path, 0, opts) end
+      end
+
+      for height <- [0, -5, 10.5, "100"] do
+        assert_raise ArgumentError, ~r/expected :height to be a positive integer/, fn ->
+          PdfExtractor.render_pages(@test_file_path, 0, height: height)
+        end
+      end
+
+      assert {:ok, %{0 => _png}} = PdfExtractor.render_pages(@test_file_path, 0, height: nil, width: 50)
+    end
+
+    test "counts the full page for the pixel limit", %{pid: pid} do
+      assert {:error, %Pythonx.Error{} = error} =
+               PdfExtractor.render_pages(@test_file_path, %{0 => {0, 0, 612, 10}}, height: 1000)
+
+      assert Exception.message(error) =~ "is over the limit of 50000000"
+      assert Process.alive?(pid)
+    end
+  end
+
+  describe "render_table_finder/3" do
+    # pdfplumber draws the edges in red. Saving the image as 256 colors can shift a color a little.
+    defp red?({red, green, blue}), do: red > 200 and green < 100 and blue < 100
+    defp white?({red, green, blue}), do: red > 240 and green > 240 and blue > 240
+
+    test "returns a PNG of the page, the same size as render_pages/3 gives" do
+      assert {:ok, %{0 => finder}} = PdfExtractor.render_table_finder(@test_file_path, 0)
+      assert {:ok, %{0 => plain}} = PdfExtractor.render_pages(@test_file_path, 0)
+
+      assert png_size(finder) == {612, 792}
+      assert png_size(finder) == png_size(plain)
+      assert finder != plain
+    end
+
+    test "draws nothing on a page where the finder sees no edges" do
+      pdf = build_pdf("BT /F1 12 Tf 72 700 Td (No table here) Tj ET\n", font: true)
+
+      assert {:ok, %{0 => finder}} = PdfExtractor.render_table_finder_from_binary(pdf, 0)
+      assert {:ok, %{0 => plain}} = PdfExtractor.render_pages_from_binary(pdf, 0)
+      assert finder == plain
+    end
+
+    test "draws the edges that the settings give" do
+      pdf = build_pdf("BT /F1 12 Tf 72 700 Td (No table here) Tj ET\n", font: true)
+
+      lines = [
+        vertical_strategy: :explicit,
+        horizontal_strategy: :explicit,
+        explicit_vertical_lines: [100, 200, 300],
+        explicit_horizontal_lines: [300, 400]
+      ]
+
+      assert {:ok, %{0 => plain}} = PdfExtractor.render_pages_from_binary(pdf, 0)
+      assert {:ok, %{0 => finder}} = PdfExtractor.render_table_finder_from_binary(pdf, 0, lines)
+      assert finder != plain
+
+      pixels = png_pixels(finder)
+      # On the lines, and not beside them.
+      for {x, y} <- [{100, 350}, {200, 350}, {300, 350}, {150, 300}, {250, 400}] do
+        assert {x, y, red?(pixel_at(pixels, x, y))} == {x, y, true}
+      end
+
+      refute red?(pixel_at(pixels, 50, 350))
+      refute red?(pixel_at(pixels, 350, 350))
+
+      # The two cells of the table are filled in light blue. The page around them is white.
+      for {x, y} <- [{150, 350}, {250, 350}] do
+        assert {red, green, blue} = pixel_at(pixels, x, y)
+        assert blue > red and blue > green
+      end
+
+      assert white?(pixel_at(pixels, 50, 50))
+      assert white?(pixel_at(pixels, 350, 350))
+    end
+
+    test "the strategies change what is drawn" do
+      area = %{0 => {0, 180, 612, 260}}
+
+      assert {:ok, %{0 => lines}} = PdfExtractor.render_table_finder(@test_file_path, area)
+
+      assert {:ok, %{0 => text}} =
+               PdfExtractor.render_table_finder(@test_file_path, area,
+                 vertical_strategy: :text,
+                 horizontal_strategy: :text
+               )
+
+      assert png_size(lines) == {612, 80}
+      assert png_size(text) == {612, 80}
+      assert lines != text
+    end
+
+    test "takes the size options" do
+      area = %{0 => {0, 180, 612, 260}}
+
+      assert {:ok, %{0 => png}} = PdfExtractor.render_table_finder(@test_file_path, area, width: 1224)
+      assert png_size(png) == {1224, 160}
+
+      assert {:ok, %{0 => png}} = PdfExtractor.render_table_finder(@test_file_path, area, height: 40)
+      assert png_size(png) == {306, 40}
+
+      assert {:ok, %{0 => png}} =
+               PdfExtractor.render_table_finder(@test_file_path, 0, resolution: 36, antialias: true)
+
+      assert png_size(png) == {306, 396}
+    end
+
+    test "takes the options of extract_tables/3 as they are" do
+      opts = [
+        vertical_strategy: :explicit,
+        horizontal_strategy: :explicit,
+        explicit_vertical_lines: @column_lines,
+        explicit_horizontal_lines: @row_lines,
+        cells: true,
+        text_layout: true,
+        text_keep_blank_chars: true,
+        snap_tolerance: 2,
+        area_mode: :crop,
+        dedupe_chars: true
+      ]
+
+      assert {:ok, %{0 => [_table]}} = PdfExtractor.extract_tables(@test_file_path, 0, opts)
+      assert {:ok, %{0 => png}} = PdfExtractor.render_table_finder(@test_file_path, 0, opts)
+      assert png_size(png) == {612, 792}
+    end
+
+    test "gives one image for each area, and reads an encrypted file" do
+      areas = %{0 => [{0, 180, 612, 260}, {0, 300, 612, 380}]}
+      opts = [password: @encrypted_file_unlock]
+
+      assert {:ok, %{0 => [first, second]}} = PdfExtractor.render_table_finder(@encrypted_file_path, areas, opts)
+      assert png_size(first) == {612, 80}
+      assert png_size(second) == {612, 80}
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.render_table_finder(@encrypted_file_path, areas)
+    end
+
+    test "the binary version returns the same image" do
+      content = File.read!(@test_file_path)
+      opts = [vertical_strategy: :text, width: 300]
+
+      assert {:ok, pages} = PdfExtractor.render_table_finder_from_binary(content, [0, 1], opts)
+      assert PdfExtractor.render_table_finder(@test_file_path, [0, 1], opts) == {:ok, pages}
+      assert Enum.sort(Map.keys(pages)) == [0, 1]
+    end
+
+    test "raises for invalid options" do
+      for {opts, message} <- [
+            {[width: 100, height: 100], ~r/:width and :height cannot be given together/},
+            {[vertical_strategy: :explicit], ~r/expected :explicit_vertical_lines to have two or more positions/},
+            {[vertical_strategy: :guess], ~r/expected :vertical_strategy to be one of/},
+            {[snap_tolerance: -1], ~r/expected :snap_tolerance to be a number of zero or more/},
+            {[antialias: 1], ~r/expected :antialias to be a boolean/},
+            {[layout: true], ~r/unknown keys \[:layout\]/}
+          ] do
+        assert_raise ArgumentError, message, fn ->
+          PdfExtractor.render_table_finder(@test_file_path, 0, opts)
+        end
+      end
+    end
+  end
+
+  describe "extract_structure_tree/3" do
+    @tagged_file_path "priv/fixtures/tagged.pdf"
+
+    defp element(fields) do
+      Map.merge(
+        %{type: nil, id: nil, title: nil, lang: nil, alt_text: nil, actual_text: nil, mcids: [], children: []},
+        Map.new(fields)
+      )
+    end
+
+    test "returns the elements of each page as a tree" do
+      first =
+        element(
+          type: "Document",
+          children: [
+            element(type: "H1", title: "Title", mcids: [0]),
+            element(type: "P", mcids: [1]),
+            element(type: "Figure", alt_text: "A blue box that stands for a chart", mcids: [2]),
+            element(
+              type: "Sect",
+              children: [element(type: "P", lang: "en-GB", actual_text: "Costs did not change.", mcids: [3])]
+            )
+          ]
+        )
+
+      second =
+        element(
+          type: "Document",
+          children: [element(type: "H2", id: "outlook", mcids: [0]), element(type: "P", mcids: [1])]
+        )
+
+      assert PdfExtractor.extract_structure_tree(@tagged_file_path) == {:ok, %{0 => [first], 1 => [second]}}
+      assert PdfExtractor.extract_structure_tree(@tagged_file_path, 1) == {:ok, %{1 => [second]}}
+      assert PdfExtractor.extract_structure_tree(@tagged_file_path, [1, 0]) == {:ok, %{0 => [first], 1 => [second]}}
+    end
+
+    test "the mcids lead to the characters and shapes of an element" do
+      assert {:ok, %{0 => [document]}} = PdfExtractor.extract_structure_tree(@tagged_file_path, 0)
+      assert {:ok, %{0 => chars}} = PdfExtractor.extract_chars(@tagged_file_path, 0)
+      assert {:ok, %{0 => shapes}} = PdfExtractor.extract_shapes(@tagged_file_path, 0)
+
+      text = fn element -> chars |> Enum.filter(&(&1.mcid in element.mcids)) |> Enum.map_join(& &1.text) end
+
+      assert [heading, paragraph, figure, %{children: [last]}] = document.children
+      assert text.(heading) == "Annual report"
+      assert text.(paragraph) == "Sales grew in every region."
+      assert text.(last) == "Costs stayed flat."
+      assert text.(figure) == ""
+
+      assert [%{type: :rect, mcid: 2, tag: "Figure", fill_color: [0.2, 0.4, 0.8]}] = shapes
+      assert hd(figure.mcids) == hd(shapes).mcid
+
+      # The page number at the foot is marked as an artifact, outside the tree.
+      artifact = Enum.filter(chars, &(&1.tag == "Artifact"))
+      assert Enum.map_join(artifact, & &1.text) == "Page 1"
+      assert Enum.all?(artifact, &is_nil(&1.mcid))
+    end
+
+    test "a PDF without tags gives an empty list for each page" do
+      assert PdfExtractor.extract_structure_tree(@test_file_path) == {:ok, %{0 => [], 1 => []}}
+      assert PdfExtractor.extract_structure_tree(@book_file_path, 3) == {:ok, %{3 => []}}
+    end
+
+    test "skips pages that do not exist" do
+      assert {:ok, pages} = PdfExtractor.extract_structure_tree(@tagged_file_path, [0, 7])
+      assert Map.keys(pages) == [0]
+    end
+
+    test "the binary version returns the same tree" do
+      content = File.read!(@tagged_file_path)
+
+      assert {:ok, tree} = PdfExtractor.extract_structure_tree_from_binary(content)
+      assert PdfExtractor.extract_structure_tree(@tagged_file_path) == {:ok, tree}
+      assert {:ok, %{1 => [_document]}} = PdfExtractor.extract_structure_tree_from_binary(content, 1)
+    end
+
+    test "returns an error for a file that cannot be read", %{pid: pid} do
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_structure_tree("priv/fixtures/missing.pdf")
+      assert {:error, %Pythonx.Error{}} = PdfExtractor.extract_structure_tree_from_binary("not a PDF")
+      assert Process.alive?(pid)
+    end
+
+    test "does not take areas", %{pid: pid} do
+      assert {:error, %FunctionClauseError{}} =
+               PdfExtractor.extract_structure_tree(@tagged_file_path, %{0 => {0, 0, 100, 100}})
+
+      assert Process.alive?(pid)
+
+      assert_raise ArgumentError, ~r/unknown keys \[:area_mode\]/, fn ->
+        PdfExtractor.extract_structure_tree(@tagged_file_path, 0, area_mode: :crop)
+      end
+    end
+  end
+
   describe "render_pages_from_binary/3" do
     setup do
       [test_file_binary_content: File.read!(@test_file_path)]
@@ -3362,6 +3686,14 @@ defmodule PdfExtractorTest do
 
   # Rounding errors show up only at some widths. Without care, 21, 63 and 84 come out one pixel too
   # wide on the fixtures, and 28, 49 and 56 one pixel too narrow.
+  defp wrong_heights(render) do
+    for height <- 21..119//7,
+        {:ok, %{0 => png}} = render.(height),
+        {_width, actual} = png_size(png),
+        actual != height,
+        do: {height, actual}
+  end
+
   defp wrong_widths(render) do
     for width <- 21..119//7,
         {:ok, %{0 => png}} = render.(width),
@@ -3533,6 +3865,61 @@ defmodule PdfExtractorTest do
     stream
     """ <> content <> "endstream endobj\ntrailer <</Root 1 0 R>>\n%%EOF\n"
   end
+
+  # The pixels of a PNG as rows of `{red, green, blue}`. It reads what pdfplumber writes: 8 bits
+  # for each pixel, as an index into a palette, with no interlacing.
+  defp png_pixels(<<0x89, "PNG\r\n\x1a\n", chunks::binary>>) do
+    chunks = png_chunks(chunks)
+    <<width::32, _height::32, 8, 3, 0, 0, 0>> = Keyword.fetch!(chunks, :IHDR)
+    colors = for <<red, green, blue <- Keyword.fetch!(chunks, :PLTE)>>, do: {red, green, blue}
+    palette = List.to_tuple(colors)
+    data = chunks |> Keyword.get_values(:IDAT) |> IO.iodata_to_binary() |> :zlib.uncompress()
+    # Each row starts with the byte that names its filter.
+    row_size = width + 1
+    lines = for start <- 0..(byte_size(data) - row_size)//row_size, do: binary_part(data, start, row_size)
+
+    {rows, _last} =
+      Enum.map_reduce(lines, :binary.copy(<<0>>, width), fn <<filter, line::binary>>, above ->
+        row = png_unfilter(filter, line, above)
+        {row, row}
+      end)
+
+    Enum.map(rows, fn row -> for <<index <- row>>, do: elem(palette, index) end)
+  end
+
+  defp png_chunks(<<length::32, type::binary-size(4), data::binary-size(length), _crc::32, rest::binary>>) do
+    [{String.to_atom(type), data} | png_chunks(rest)]
+  end
+
+  defp png_chunks(<<>>), do: []
+
+  # One byte for each pixel, so the pixel to the left is the byte before.
+  defp png_unfilter(0, line, _above), do: line
+
+  defp png_unfilter(filter, line, above) do
+    {bytes, _left} =
+      line
+      |> :binary.bin_to_list()
+      |> Enum.zip(:binary.bin_to_list(above))
+      |> Enum.zip([0 | :binary.bin_to_list(above)])
+      |> Enum.map_reduce(0, fn {{byte, up}, up_left}, left ->
+        value = rem(byte + png_predict(filter, left, up, up_left), 256)
+        {value, value}
+      end)
+
+    :binary.list_to_bin(bytes)
+  end
+
+  defp png_predict(1, left, _up, _up_left), do: left
+  defp png_predict(2, _left, up, _up_left), do: up
+  defp png_predict(3, left, up, _up_left), do: div(left + up, 2)
+
+  defp png_predict(4, left, up, up_left) do
+    estimate = left + up - up_left
+    Enum.min_by([left, up, up_left], &abs(estimate - &1))
+  end
+
+  defp pixel_at(rows, x, y), do: rows |> Enum.at(y) |> Enum.at(x)
 
   # Width and height from the IHDR chunk that follows the 8 byte PNG signature.
   defp png_size(<<0x89, "PNG\r\n\x1a\n", _length::32, "IHDR", width::32, height::32, _::binary>>) do

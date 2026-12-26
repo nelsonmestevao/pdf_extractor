@@ -47,7 +47,7 @@ defmodule PdfExtractor.PdfPlumber do
   from pdfminer.lzw import LZWDecoder
   from pdfminer.utils import decode_text
   from pdfplumber import page as pdfplumber_page
-  from pdfplumber.table import TableSettings
+  from pdfplumber.table import TableFinder, TableSettings
   from pdfplumber.utils import get_bbox_overlap
   from pdfplumber.utils.exceptions import PdfminerException
 
@@ -319,6 +319,7 @@ defmodule PdfExtractor.PdfPlumber do
           None if inline else string(image.get("name")), *edges(image),
           whole(pdftypes.resolve1(width)), whole(pdftypes.resolve1(height)), whole(pdftypes.resolve1(image.get("bits"))),
           INLINE_COLOR_SPACES.get(space, space) if inline else space, bool(image.get("imagemask")),
+          whole(image.get("mcid")), string(image.get("tag")),
       )
 
   def extract_shapes(page, options):
@@ -327,6 +328,7 @@ defmodule PdfExtractor.PdfPlumber do
               kind, *edges(shape), float(shape.get("linewidth") or 0), bool(shape.get("stroke")), bool(shape.get("fill")),
               color_values(shape.get("stroking_color")), color_values(shape.get("non_stroking_color")),
               [(float(x), float(y)) for x, y in shape.get("pts") or []],
+              whole(shape.get("mcid")), string(shape.get("tag")),
           )
           for kind in ("line", "rect", "curve")
           for shape in page.objects.get(kind, [])
@@ -412,7 +414,7 @@ defmodule PdfExtractor.PdfPlumber do
       left, top, right, bottom = (float(edge) for edge in page.bbox)
       return (float(page.width), float(page.height), page.rotation, left, top, right, bottom)
 
-  def fit_width(page, width):
+  def fit_size(page, width, height):
       # Only the part of the CropBox inside the MediaBox is rendered, but
       # pdfplumber scales whole pages by the MediaBox.
       crop, media = page.cropbox, page.mediabox
@@ -422,21 +424,29 @@ defmodule PdfExtractor.PdfPlumber do
       page.cropbox = visible
       # The rendered page is rounded up to whole pixels. A scale just below the
       # exact one keeps float errors from adding a pixel.
-      resolution = 72 * width / page.width * (1 - 1e-6)
+      if width is not None:
+          resolution = 72 * width / page.width * (1 - 1e-6)
+      else:
+          resolution = 72 * height / page.height * (1 - 1e-6)
       if page.bbox != visible:
           # Areas are cut from the rendered page rounding down. The rounding up
           # above makes the real scale a bit larger, so aim half a pixel past
-          # the width at that scale.
+          # the size at that scale. pdfplumber takes the scale of both
+          # directions from the width of the rendered page.
           x0, top, x1, bottom = page.bbox
           visible_width = visible[2] - visible[0]
           scale = math.ceil(visible_width * resolution / 72) / visible_width
-          page.bbox = (x0, top, x0 + (width + 0.5) / scale, bottom + (bottom - top) * 2e-6)
+          if width is not None:
+              page.bbox = (x0, top, x0 + (width + 0.5) / scale, bottom + (bottom - top) * 2e-6)
+          else:
+              page.bbox = (x0, top, x1 + (x1 - x0) * 2e-6, top + (height + 0.5) / scale)
       return page, resolution
 
-  def render_page(page, options):
+  def render_page(page, options, draw=None):
       resolution = options["resolution"]
-      if options["width"] is not None:
-          page, resolution = fit_width(page, options["width"])
+      width, height = options["width"], options.get("height")
+      if width is not None or height is not None:
+          page, resolution = fit_size(page, width, height)
       with render_lock:
           try:
               image = page.to_image(resolution=resolution, antialias=options["antialias"])
@@ -445,9 +455,27 @@ defmodule PdfExtractor.PdfPlumber do
               # no other thread is in PDFium, and not when the error is freed.
               traceback.clear_frames(error.__traceback__)
               raise
+      if draw is not None:
+          draw(image)
       buffer = BytesIO()
       image.save(buffer, format="PNG")
       return buffer.getvalue()
+
+  def render_table_finder(page, options):
+      # Found on the page as extract_tables gets it, before the fit to a size moves its edges.
+      finder = TableFinder(page, TableSettings.resolve(keywords(options["settings"])))
+      return render_page(page, options, lambda image: image.debug_tablefinder(finder))
+
+  def structure_element(element):
+      return (
+          string(element.get("type")), string(element.get("id")), string(element.get("title")),
+          string(element.get("lang")), string(element.get("alt_text")), string(element.get("actual_text")),
+          [mcid for mcid in element.get("mcids", []) if type(mcid) is int],
+          [structure_element(child) for child in element.get("children", [])],
+      )
+
+  def extract_structure_tree(page, options):
+      return encode_term([structure_element(element) for element in page.structure_tree])
 
   def select_area(page, area, mode):
       # The frame is cut to the page, but the area as given picks the content:
@@ -751,6 +779,40 @@ defmodule PdfExtractor.PdfPlumber do
     from_binary(binary, pages, "render_page", options)
   end
 
+  @spec render_table_finder(file_path :: String.t(), PdfExtractor.pages(), render_options()) ::
+          %{PdfExtractor.page() => binary() | list(binary())}
+  def render_table_finder(file_path, pages, options) do
+    from_file(file_path, pages, "render_table_finder", options)
+  end
+
+  @spec render_table_finder_from_binary(binary(), PdfExtractor.pages(), render_options()) ::
+          %{PdfExtractor.page() => binary() | list(binary())}
+  def render_table_finder_from_binary(binary, pages, options) do
+    from_binary(binary, pages, "render_table_finder", options)
+  end
+
+  @spec extract_structure_tree(
+          file_path :: String.t(),
+          PdfExtractor.page() | [PdfExtractor.page()],
+          options()
+        ) :: %{PdfExtractor.page() => [PdfExtractor.structure_element()]}
+  def extract_structure_tree(file_path, pages, options) when is_integer(pages) or is_list(pages) do
+    file_path
+    |> from_file(pages, "extract_structure_tree", options)
+    |> decode_pages(&decode_structure_element/1)
+  end
+
+  @spec extract_structure_tree_from_binary(
+          binary(),
+          PdfExtractor.page() | [PdfExtractor.page()],
+          options()
+        ) :: %{PdfExtractor.page() => [PdfExtractor.structure_element()]}
+  def extract_structure_tree_from_binary(binary, pages, options) when is_integer(pages) or is_list(pages) do
+    binary
+    |> from_binary(pages, "extract_structure_tree", options)
+    |> decode_pages(&decode_structure_element/1)
+  end
+
   # `extractor` names the Python function that reads one page or area.
   defp from_file(file_path, pages, extractor, options) do
     {page_numbers, areas} = normalize_pages(pages)
@@ -873,12 +935,27 @@ defmodule PdfExtractor.PdfPlumber do
     }
   end
 
+  defp decode_structure_element({type, id, title, lang, alt_text, actual_text, mcids, children}) do
+    %{
+      type: type,
+      id: id,
+      title: title,
+      lang: lang,
+      alt_text: alt_text,
+      actual_text: actual_text,
+      mcids: mcids,
+      children: Enum.map(children, &decode_structure_element/1)
+    }
+  end
+
   defp decode_text_box({text, left, top, right, bottom, vertical}) do
     %{text: text, left: left, top: top, right: right, bottom: bottom, vertical: vertical}
   end
 
-  defp decode_image({name, left, top, right, bottom, pixel_width, pixel_height, bits, color_space, mask}) do
+  defp decode_image({name, left, top, right, bottom, pixel_width, pixel_height, bits, color_space, mask, mcid, tag}) do
     %{
+      mcid: mcid,
+      tag: tag,
       name: name,
       left: left,
       top: top,
@@ -894,8 +971,12 @@ defmodule PdfExtractor.PdfPlumber do
 
   @shape_types %{"line" => :line, "rect" => :rect, "curve" => :curve}
 
-  defp decode_shape({type, left, top, right, bottom, line_width, stroke, fill, stroke_color, fill_color, points}) do
+  defp decode_shape(
+         {type, left, top, right, bottom, line_width, stroke, fill, stroke_color, fill_color, points, mcid, tag}
+       ) do
     %{
+      mcid: mcid,
+      tag: tag,
       type: Map.fetch!(@shape_types, type),
       left: left,
       top: top,

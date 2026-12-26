@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add `:dedupe_chars` and `:dedupe_tolerance` options to drop characters that are drawn twice on top of each other, and `:unicode_norm` to rewrite characters in a Unicode normal form.
 - Add `:repair`, `:repair_setting` and `:gs_path` options to all functions, to read a copy of the PDF that Ghostscript repairs first.
 - Add `strict: true` option to `extract_metadata/2` and `extract_metadata_from_binary/2` to get an error for metadata that cannot be read.
+- Add `:height` option to `render_pages/3` and `render_pages_from_binary/3` to set the height of the image in pixels.
+- Add `render_table_finder/3` and `render_table_finder_from_binary/3` to draw a page with the edges, crossings and cells that the table finder sees.
+- Add `extract_structure_tree/3` and `extract_structure_tree_from_binary/3` to read the headings, paragraphs, figures and other elements of a tagged PDF.
+- Add `:mcid` and `:tag` to the images and shapes that `extract_images/3` and `extract_shapes/3` return, to match them with the elements of the structure tree.
 - Fix `extract_metadata/2` returning a Python object for a metadata value that cannot be read. The value is now `nil`.
 
 ## [0.11.0] - 2026-10-18
