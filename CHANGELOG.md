@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-28
+
 - Upgrade to Python 3.15, pdfplumber 0.11.11, uv 0.14.0 and Pythonx 0.4.12.
 - Update the development tools and test on Elixir 1.20.5 with Erlang/OTP 29.
 - Drop the Intel Mac Nix development shell. Apple Silicon and x86_64 Linux remain supported.
@@ -138,7 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - pythonx ~> 0.4.0 for Python integration
 - Requires Python with pdfplumber package installed
 
-[Unreleased]: https://github.com/nelsonmestevao/pdf_extractor/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/nelsonmestevao/pdf_extractor/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/nelsonmestevao/pdf_extractor/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/nelsonmestevao/pdf_extractor/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/nelsonmestevao/pdf_extractor/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/nelsonmestevao/pdf_extractor/compare/v0.8.0...v0.9.0
